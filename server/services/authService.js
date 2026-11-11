@@ -2,8 +2,7 @@ const crypto = require('crypto');
 const { db } = require('../db');
 const logger = require('../logger');
 const { hashPassword, verifyPassword, signToken } = require('../auth');
-const { ensureRatingRow } = require('../rating');
-const { sendPasswordResetCode } = require('./notifier');
+const notifier = require('./notifier');
 const { insertNotificationsForUsers, notifyUser } = require('../ws');
 const { sendPushToMany } = require('../push');
 
@@ -47,29 +46,6 @@ async function notifyAdminsAboutRegistration(user) {
   } catch (err) {
     logger.warn('auth.registration_admin_notification_failed', { message: err.message });
   }
-}
-
-async function registerDirector(data) {
-  const existing = await db.prepare('SELECT id, approval_status FROM users WHERE email = ?').get(data.email);
-  if (existing) return { error: 'Пользователь с таким email уже существует', status: 409 };
-
-  const hash = hashPassword(data.password);
-  const info = await db
-    .prepare(
-      `INSERT INTO users (email, password_hash, name, phone, role, approval_status)
-       VALUES (?, ?, ?, ?, 'director', 'pending')
-       RETURNING id`
-    )
-    .run(data.email, hash, data.name, data.phone || '');
-  await ensureRatingRow(info.lastInsertRowid);
-
-  const user = await getSafeUserById(info.lastInsertRowid);
-  await notifyAdminsAboutRegistration(user);
-  return {
-    user,
-    pendingApproval: true,
-    message: 'Заявка отправлена администратору. Вход станет доступен после подтверждения.',
-  };
 }
 
 async function loginUser(data) {
@@ -135,13 +111,13 @@ async function createResetCode(email) {
   const maxRow = await db.prepare('SELECT max_user_id FROM profiles WHERE user_id = ?').get(user.id);
   const maxUserId = maxRow && maxRow.max_user_id ? maxRow.max_user_id : null;
   try {
-    await sendPasswordResetCode({ email: user.email, maxUserId }, code, RESET_CODE_EXPIRY_MINUTES);
+    await notifier.sendPasswordResetCode({ email: user.email, maxUserId }, code, RESET_CODE_EXPIRY_MINUTES);
   } catch (err) {
     logger.warn('auth.reset_code_send_failed', { message: err.message });
   }
 
-  // Вне production отдаём код в ответе, чтобы dev/тесты работали без SMTP.
-  if (process.env.NODE_ENV !== 'production') payload.code = code;
+  // Keep the local fallback available only when no delivery channel is configured.
+  if (process.env.NODE_ENV !== 'production' && !notifier.emailConfigured() && !maxUserId) payload.code = code;
   return payload;
 }
 
@@ -193,6 +169,6 @@ module.exports = {
   createResetCode,
   getSafeUserById,
   loginUser,
-  registerDirector,
+  notifyAdminsAboutRegistration,
   resetPasswordWithCode,
 };

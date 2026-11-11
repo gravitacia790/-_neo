@@ -24,7 +24,11 @@ function safe(prefix) {
     try {
       await handler(req, res, next);
     } catch (err) {
-      logger.error('route.unhandled_error', { label, method: req.method, path: req.path, message: err.message });
+      logger.error('route.unhandled_error', {
+        label, method: req.method,
+        path: req.path.replace(/(\/join\/|\/invitations\/)[^/?]+/g, '$1[invitation]'),
+        message: err.message,
+      });
       if (!res.headersSent) {
         const status = Number(err.status);
         const clientError = status >= 400 && status < 500;

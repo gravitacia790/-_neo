@@ -1,14 +1,8 @@
 const { test, expect } = require('@playwright/test');
 
-const E2E_PASSWORD = 'e2e-pass-12345';
+const { registerDirector } = require('./helpers/registration');
 const ADMIN_EMAIL = 'admin@test.ru';
 const ADMIN_PASSWORD = 'admin123';
-let e2eUserCounter = 0;
-
-function nextE2eEmail() {
-  e2eUserCounter += 1;
-  return 'e2e-director-' + Date.now() + '-' + e2eUserCounter + '@school.ru';
-}
 
 async function openTopTab(page, tab) {
   await page.click('#topNav button[data-tab="' + tab + '"]');
@@ -25,58 +19,14 @@ async function submitRegistration(page) {
   const modal = page.locator('.modal-overlay').last();
   await expect(modal.locator('#registrationForm')).toBeVisible();
   await modal.locator('#regParticipantSchool').fill('E2E School');
+  await modal.locator('#regParticipantPhone').fill('+7 (999) 000-00-01');
   await modal.locator('#regParticipantCity').fill('Moscow');
   await modal.locator('#registrationSubmitBtn').click();
   await expect(modal).toBeHidden();
 }
 
 async function registerOrLogin(page) {
-  const email = nextE2eEmail();
-  await page.goto('/');
-  await expect(page.locator('#loginBtn')).toBeVisible();
-
-  await page.click('#registerBtn');
-  await page.fill('#regName', 'E2E Director');
-  await page.fill('#regEmail', email);
-  await page.fill('#regPhone', '+7 (999) 000-00-01');
-  await page.fill('#regPassword', E2E_PASSWORD);
-  await page.click('#doRegisterBtn');
-
-  await expect(page.getByText('Заявка отправлена', { exact: true })).toBeVisible();
-  await approveApplication(page, email);
-  await page.locator('[data-dialog-action="ok"]').click();
-  await expect(page.locator('#doLoginBtn')).toBeVisible();
-  await page.fill('#loginEmail', email);
-  await page.fill('#loginPassword', E2E_PASSWORD);
-  await page.click('#doLoginBtn');
-
-  await expect(page.locator('#mainContent')).toBeVisible();
-  await expect(page.locator('#directors.active')).toBeVisible();
-  await expect(page.locator('#logoutBtn')).toBeVisible();
-}
-
-async function approveApplication(page, email) {
-  const request = page.context().request;
-  await request.get('/csrf-bootstrap');
-  const cookies = await page.context().cookies();
-  const csrf = cookies.find((cookie) => cookie.name === 'csrf');
-  expect(csrf).toBeTruthy();
-  const headers = { 'X-CSRF-Token': csrf.value };
-  const login = await request.post('/api/auth/login', {
-    headers,
-    data: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD },
-  });
-  expect(login.ok()).toBeTruthy();
-  const applications = await request.get('/api/admin/applications');
-  const body = await applications.json();
-  const application = body.applications.find((item) => item.email === email);
-  expect(application).toBeTruthy();
-  const approval = await request.put('/api/admin/applications/' + application.id, {
-    headers,
-    data: { status: 'approved' },
-  });
-  expect(approval.ok()).toBeTruthy();
-  await request.post('/api/auth/logout', { headers });
+  await registerDirector(page);
 }
 
 test.describe('UI buttons DB flows', () => {
@@ -95,7 +45,7 @@ test.describe('UI buttons DB flows', () => {
 
     await expect(page.locator('#splashScreen')).toBeVisible();
     await expect(page.locator('#loginBtn')).toBeVisible();
-    await expect(page.locator('#registerBtn')).toBeVisible();
+    await expect(page.locator('#registerBtn')).toHaveCount(0);
     await expect(page.locator('#mobileBottomNav')).toBeHidden();
 
     await context.close();
@@ -104,7 +54,7 @@ test.describe('UI buttons DB flows', () => {
   test('start screen auth buttons and session flow', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('#loginBtn')).toBeVisible();
-    await expect(page.locator('#registerBtn')).toBeVisible();
+    await expect(page.locator('#registerBtn')).toHaveCount(0);
 
     await registerOrLogin(page);
     await expect(page.locator('#mainContent')).toBeVisible();
@@ -139,7 +89,7 @@ test.describe('UI buttons DB flows', () => {
     const contactBtn = page.locator('[data-action="contact"]').first();
     await contactBtn.click();
     await expect(page.locator('#contactActionsModal')).toBeVisible();
-    await expect(page.locator('#contactActionsModal [data-contact-action="phone"]')).toBeVisible();
+    await expect(page.locator('#contactActionsModal [data-contact-action="request-phone"]')).toBeVisible();
     await page.click('.modal-overlay .close-modal');
 
     await openMoreTab(page, 'events');
@@ -215,8 +165,16 @@ test.describe('UI buttons DB flows', () => {
     await context.clearCookies();
   });
 
-  test('admin tab loads DB-backed admin panel', async ({ page }) => {
+  test('admin tab loads DB-backed admin panel after switching accounts', async ({ page }) => {
+    await page.route('https://fonts.googleapis.com/**', (route) => route.abort());
     await page.goto('/');
+    await page.click('#loginBtn');
+    await page.fill('#loginEmail', 'elena@school11.ru');
+    await page.fill('#loginPassword', 'demo1234');
+    await page.click('#doLoginBtn');
+    await expect(page.locator('#directors.active')).toBeVisible();
+    await page.click('#logoutBtn');
+
     await page.click('#loginBtn');
     await page.fill('#loginEmail', ADMIN_EMAIL);
     await page.fill('#loginPassword', ADMIN_PASSWORD);

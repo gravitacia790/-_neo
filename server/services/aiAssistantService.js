@@ -1,40 +1,22 @@
 const { db } = require('../db');
 const { searchDirectors } = require('./aiSearchService');
 const logger = require('../logger');
+const { getAiClient, getOutputText } = require('./aiClient');
 
-const ANSWER_MODEL = process.env.OPENAI_ANSWER_MODEL || 'gpt-5.4-mini';
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_HISTORY = 12;
-
-function getOpenAiKey() {
-  return (process.env.OPENAI_API_KEY || '').trim();
-}
 
 function normalizeText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
-async function requestOpenAi(payload) {
-  const apiKey = getOpenAiKey();
-  if (!apiKey) {
-    const error = new Error('AI-ассистент пока не подключён: задайте OPENAI_API_KEY на сервере.');
-    error.status = 503;
-    throw error;
-  }
-
+async function requestAnswer(prompt) {
+  const client = getAiClient('AI-ассистент');
   let response;
   try {
-    response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + apiKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(25000),
-    });
+    response = await client.request('responses', { model: client.answerModel, input: prompt, max_output_tokens: 700 }, 25000);
   } catch (cause) {
-    logger.warn('ai.assistant_openai_unreachable', { message: cause && cause.message ? cause.message : String(cause) });
+    logger.warn('ai.assistant_provider_unreachable', { message: cause && cause.message ? cause.message : String(cause) });
     const error = new Error('Не удалось связаться с AI-ассистентом. Проверьте подключение и попробуйте ещё раз.');
     error.status = 503;
     throw error;
@@ -43,20 +25,10 @@ async function requestOpenAi(payload) {
   if (!response.ok) {
     const error = new Error((data.error && data.error.message) || 'AI-ассистент временно недоступен.');
     error.status = response.status >= 500 ? 503 : 400;
-    logger.warn('ai.assistant_openai_failed', { status: response.status, message: error.message });
+    logger.warn('ai.assistant_provider_failed', { status: response.status, message: error.message });
     throw error;
   }
   return data;
-}
-
-function getOutputText(data) {
-  if (data && typeof data.output_text === 'string') return data.output_text.trim();
-  if (!data || !Array.isArray(data.output)) return '';
-  return data.output
-    .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
-    .map((item) => item.text || '')
-    .join('')
-    .trim();
 }
 
 async function loadSchoolContext(userId) {
@@ -237,7 +209,7 @@ async function sendMessage(user, conversationId, content) {
     '\nОтветь на последнее сообщение директора:\n' + message,
   ].join('\n');
 
-  const data = await requestOpenAi({ model: ANSWER_MODEL, input: prompt, max_output_tokens: 700 });
+  const data = await requestAnswer(prompt);
   const answer = getOutputText(data) || 'Не удалось получить ответ. Попробуйте сформулировать ситуацию иначе.';
   const metadata = { matches: matches.map((item) => item.director), searchPerformed: shouldSearchForColleagues(message) };
   const inserted = await db

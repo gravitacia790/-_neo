@@ -67,8 +67,7 @@ export function showLoginModal() {
     '<div class="form-group"><label>Email</label><input type="email" id="loginEmail" placeholder="director@school.ru"></div>' +
     '<div class="form-group"><label>Пароль</label><input type="password" id="loginPassword" placeholder="******"></div>' +
     '<button class="save-btn" id="doLoginBtn">Войти</button>' +
-    '<div style="margin-top:8px; text-align:center;"><a href="#" id="forgotPasswordLink" style="font-size:0.8rem;color:var(--crimson);">Забыли пароль?</a></div>' +
-    '<div style="margin-top:8px; font-size:0.8rem; opacity:0.7;">Демо: elena@school11.ru / demo1234</div>';
+    '<div style="margin-top:8px; text-align:center;"><a href="#" id="forgotPasswordLink" style="font-size:0.8rem;color:var(--crimson);">Забыли пароль?</a></div>';
   var modal = showModal('Вход в аккаунт', html);
   var btn = modal.querySelector('#doLoginBtn');
   attachInputCleanup(modal);
@@ -192,71 +191,6 @@ export function showResetPasswordModal(email, devCode) {
       })
       .catch(function (err) {
         showModalError(modal, err.message || 'Ошибка смены пароля');
-      })
-      .finally(function () {
-        setBusy(btn, '', false);
-      });
-  };
-}
-
-export function showRegisterModal() {
-  var html =
-    '<div class="form-group"><label>ФИО</label><input type="text" id="regName" placeholder="Иванов Иван Иванович"></div>' +
-    '<div class="form-group"><label>Email</label><input type="email" id="regEmail" placeholder="director@school.ru"></div>' +
-    '<div class="form-group"><label>Телефон</label><input type="tel" id="regPhone" placeholder="+7 (999) 999-99-99"></div>' +
-    '<div class="form-group"><label>Пароль</label><input type="password" id="regPassword" placeholder="минимум 6 символов"></div>' +
-    '<button class="save-btn" id="doRegisterBtn">Зарегистрироваться</button>';
-  var modal = showModal('Регистрация', html);
-  var btn = modal.querySelector('#doRegisterBtn');
-  attachInputCleanup(modal);
-
-  btn.onclick = function () {
-    clearFieldErrors(modal);
-    var name = modal.querySelector('#regName').value.trim();
-    var email = modal.querySelector('#regEmail').value.trim();
-    var phone = modal.querySelector('#regPhone').value.trim();
-    var password = modal.querySelector('#regPassword').value;
-    var hasError = false;
-    if (!name) {
-      showFieldError(modal, '#regName', 'Введите ФИО');
-      hasError = true;
-    }
-    if (!email) {
-      showFieldError(modal, '#regEmail', 'Введите email');
-      hasError = true;
-    } else if (!validateEmail(email)) {
-      showFieldError(modal, '#regEmail', 'Неверный формат email');
-      hasError = true;
-    }
-    if (!password) {
-      showFieldError(modal, '#regPassword', 'Введите пароль');
-      hasError = true;
-    } else if (password.length < 6) {
-      showFieldError(modal, '#regPassword', 'Минимум 6 символов');
-      hasError = true;
-    }
-    if (hasError) return;
-
-    setBusy(btn, 'Регистрация...', true);
-    API.register({ name: name, email: email, phone: phone, password: password })
-      .then(function (resp) {
-        modal.remove();
-        return feedbackDialog({
-          title: 'Заявка отправлена',
-          message:
-            (resp && resp.message) ||
-            'Администратор проверит данные. После подтверждения вы сможете войти в приложение.',
-        }).then(showLoginModal);
-      })
-      .catch(function (err) {
-        if (err && err.data && Array.isArray(err.data.details)) {
-          err.data.details.forEach(function (issue) {
-            if (issue.path && issue.path[0] === 'name') showFieldError(modal, '#regName', issue.message);
-            if (issue.path && issue.path[0] === 'email') showFieldError(modal, '#regEmail', issue.message);
-            if (issue.path && issue.path[0] === 'password') showFieldError(modal, '#regPassword', issue.message);
-          });
-        }
-        showModalError(modal, err.message || 'Ошибка регистрации');
       })
       .finally(function () {
         setBusy(btn, '', false);

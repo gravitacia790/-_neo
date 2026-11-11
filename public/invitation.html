@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Заявка в сообщество — Гравитация</title>
+  <link rel="stylesheet" href="/css/invitations.css">
+  <script type="module" src="/src/invitation.js"></script>
+</head>
+<body>
+  <main class="invitation-card" aria-labelledby="invitationTitle">
+    <a class="invitation-brand" href="/">Гравитация</a>
+    <h1 id="invitationTitle">Присоединиться к сообществу</h1>
+    <p>После одобрения заявки вы сможете войти с указанной почтой и выбранным паролем.</p>
+    <p id="invitationStatus" role="status" aria-live="polite">Проверяем приглашение…</p>
+    <form id="invitationForm" method="post" hidden>
+      <div class="invitation-field">
+        <label for="invitationFamilyName">Фамилия</label>
+        <input id="invitationFamilyName" name="familyName" type="text" autocomplete="family-name" maxlength="120" required>
+      </div>
+      <div class="invitation-field">
+        <label for="invitationGivenName">Имя</label>
+        <input id="invitationGivenName" name="givenName" type="text" autocomplete="given-name" maxlength="120" required>
+      </div>
+      <div class="invitation-field">
+        <label for="invitationPatronymic">Отчество (если есть)</label>
+        <input id="invitationPatronymic" name="patronymic" type="text" autocomplete="additional-name" maxlength="120">
+      </div>
+      <div class="invitation-field">
+        <label for="invitationEmail">Электронная почта</label>
+        <input id="invitationEmail" name="email" type="email" autocomplete="email" maxlength="160" required>
+      </div>
+      <div class="invitation-field">
+        <label for="invitationPassword">Пароль</label>
+        <input id="invitationPassword" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" aria-describedby="invitationPasswordHint" required>
+      </div>
+      <div class="invitation-field">
+        <label for="invitationPasswordConfirmation">Повторите пароль</label>
+        <input id="invitationPasswordConfirmation" name="passwordConfirmation" type="password" autocomplete="new-password" maxlength="72" required>
+      </div>
+      <p id="invitationPasswordHint">Не менее 8 символов. Добавьте цифру, строчную и заглавную английские буквы.</p>
+      <p class="invitation-error" id="invitationError" role="alert" hidden></p>
+      <button id="invitationSubmit" type="submit">Отправить данные</button>
+    </form>
+    <a class="invitation-login" href="/">Уже есть аккаунт? Перейти ко входу</a>
+  </main>
+</body>
+</html>

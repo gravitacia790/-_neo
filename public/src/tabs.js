@@ -26,12 +26,10 @@ export function initTabs() {
     { id: 'calendar', navGroup: 'primary', render: renderCalendar },
     { id: 'admin', navGroup: 'more', adminOnly: true, render: renderAdminPanel },
   ];
-  var availableTabs = tabRegistry.filter(function (tab) { return !tab.adminOnly || isAdmin(); });
-  var allTabs = availableTabs.map(function (tab) { return tab.id; });
-  var moreTabs = availableTabs.filter(function (tab) { return tab.navGroup === 'more'; }).map(function (tab) { return tab.id; });
-  var tabMap = {};
-  availableTabs.forEach(function (tab) { tabMap[tab.id] = tab; });
-  if (isAdmin()) { var adminBtn = document.querySelector('.admin-only'); if (adminBtn) adminBtn.style.display = ''; }
+  var allTabs = tabRegistry.map(function (tab) { return tab.id; });
+  var moreTabs = tabRegistry.filter(function (tab) { return tab.navGroup === 'more'; }).map(function (tab) { return tab.id; });
+  var tabMap = Object.create(null);
+  tabRegistry.forEach(function (tab) { tabMap[tab.id] = tab; });
 
   var navBtns = document.querySelectorAll('#topNav button');
   var mobileNavBtns = document.querySelectorAll('#mobileBottomNav button');
@@ -223,9 +221,10 @@ export function initTabs() {
   }
 
   function switchTab(tabId, opts) {
+    var tab = tabMap[tabId];
+    if (!tab || (tab.adminOnly && !isAdmin())) return;
     opts = opts || {};
     var trackHistory = opts.trackHistory !== false;
-    if (!tabId || allTabs.indexOf(tabId) === -1) return;
     if (activeTabId === tabId) {
       closeMoreMenus();
       if (opts.forceRender) renderTabContent(tabId);

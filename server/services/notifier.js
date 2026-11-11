@@ -17,31 +17,28 @@ let transporterInitialized = false;
 function getTransporter() {
   if (transporterInitialized) return transporter;
   transporterInitialized = true;
-  // Тесты должны оставаться детерминированными даже если разработчик
-  // хранит рабочие SMTP-настройки в локальном .env. Отправка почты
-  // проверяется отдельной командой `npm run mail:test`.
-  if (process.env.NODE_ENV === 'test') {
-    transporter = null;
-    return null;
-  }
-  const host = process.env.SMTP_HOST;
-  if (!host || !nodemailer) {
+  if (!emailConfigured()) {
     transporter = null;
     return null;
   }
   const port = Number(process.env.SMTP_PORT) || 465;
   const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
   transporter = nodemailer.createTransport({
-    host,
+    host: process.env.SMTP_HOST,
     port,
     secure,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 30000,
     auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
   });
   return transporter;
 }
 
 function emailConfigured() {
-  return process.env.NODE_ENV !== 'test' && !!(process.env.SMTP_HOST && nodemailer);
+  // Local previews use the test database and can explicitly opt into SMTP.
+  const enabled = process.env.NODE_ENV !== 'test' || process.env.SMTP_ENABLE_IN_TEST === 'true';
+  return enabled && !!(process.env.SMTP_HOST && nodemailer);
 }
 
 async function sendEmail(to, subject, text, html) {
@@ -51,9 +48,26 @@ async function sendEmail(to, subject, text, html) {
     return { sent: false, reason: 'smtp_not_configured' };
   }
   const from = process.env.MAIL_FROM || process.env.SMTP_USER;
-  await t.sendMail({ from, to, subject, text, html });
+  const result = await t.sendMail({ from, to, subject, text, html });
+  if (!result.accepted || !result.accepted.length) return { sent: false, reason: 'recipient_not_accepted' };
   logger.info('notifier.email_sent', { to, subject });
   return { sent: true };
+}
+
+async function sendAccountCredentials(user, password, loginUrl) {
+  const subject = 'Доступ к сообществу «Гравитация»';
+  const passwordText = password ? `\nПароль: ${password}` : '\nИспользуйте пароль, который указали при подаче заявки.';
+  const passwordHtml = password ? `<br>Пароль: <strong>${escapeHtml(password)}</strong>`
+    : '<br>Используйте пароль, который указали при подаче заявки.';
+  const text = `${user.name}, администратор создал для вас аккаунт в сообществе «Гравитация».\n\n` +
+    `Вход: ${loginUrl}\nЛогин: ${user.email}${passwordText}\n\n` +
+    'Сохраните данные для входа. Для смены пароля воспользуйтесь восстановлением пароля на странице входа.';
+  const html = `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto">` +
+    `<h2>Доступ к «Гравитации»</h2><p>${escapeHtml(user.name)}, ваш аккаунт создан администратором.</p>` +
+    `<p><a href="${escapeHtml(loginUrl)}">Войти в сообщество</a></p>` +
+    `<p>Логин: <strong>${escapeHtml(user.email)}</strong>${passwordHtml}</p>` +
+    '<p>Сохраните данные для входа. Для смены пароля воспользуйтесь восстановлением пароля на странице входа.</p></div>';
+  return sendEmail(user.email, subject, text, html);
 }
 
 function resetCodeEmail(code, minutes) {
@@ -148,6 +162,7 @@ async function sendPasswordResetCode(targets, code, minutes) {
 }
 
 module.exports = {
+  sendAccountCredentials,
   sendEmail,
   sendPasswordResetCode,
   sendRegistrationDecision,

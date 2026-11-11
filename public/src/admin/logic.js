@@ -100,11 +100,53 @@ export function bindAdminActions(container, data) {
     btn.addEventListener('click', function () {
       confirmDialog({
         title: 'Отклонить заявку?',
-        message: 'Пользователь не сможет войти, но заявка останется в журнале.',
+        message: 'Аккаунт не будет создан. Заявка останется в журнале.',
         confirmText: 'Отклонить',
       }).then(function (confirmed) {
         if (confirmed) updateApplication(btn, 'rejected');
       });
+    });
+  });
+
+  var createLinkForm = container.querySelector('#createRegistrationLinkForm');
+  if (createLinkForm) createLinkForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var createLinkButton = createLinkForm.querySelector('#createRegistrationLinkBtn');
+    var limit = createLinkForm.elements.maxRegistrations;
+    createLinkButton.disabled = true;
+    API.createRegistrationLink(limit.value === '' ? null : limit.valueAsNumber).then(refreshApplications)
+      .catch(function (error) { feedbackDialog({ title: 'Не удалось создать ссылку', message: error.message }); })
+      .finally(function () { createLinkButton.disabled = false; });
+  });
+  container.querySelectorAll('.copy-registration-link-btn').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var url = button.dataset.url;
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(url)
+          .then(function () { feedbackDialog({ title: 'Ссылка скопирована', message: 'Направьте её директорам для подачи данных.' }); })
+          .catch(function () { selectRegistrationLink(button); });
+      } else selectRegistrationLink(button);
+    });
+  });
+  container.querySelectorAll('.revoke-registration-link-btn').forEach(function (button) {
+    button.addEventListener('click', function () {
+      confirmDialog({ title: 'Закрыть ссылку?', message: 'Новые заявки по этой ссылке приниматься не будут. Уже полученные заявки сохранятся.', confirmText: 'Закрыть ссылку' })
+        .then(function (confirmed) {
+          if (!confirmed) return;
+          button.disabled = true;
+          return API.revokeRegistrationLink(button.dataset.id).then(refreshApplications);
+        }).catch(function (error) { feedbackDialog({ title: 'Ошибка', message: error.message }); })
+        .finally(function () { button.disabled = false; });
+    });
+  });
+  container.querySelectorAll('.resend-credentials-btn').forEach(function (button) {
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      API.resendAccountCredentials(button.dataset.id)
+        .then(function (result) { return feedbackDialog({ title: result.deliveryStatus === 'sent' ? 'Письмо отправлено' : 'Письмо не отправлено', message: result.message }); })
+        .then(refreshApplications)
+        .catch(function (error) { feedbackDialog({ title: 'Ошибка отправки', message: error.message }); })
+        .finally(function () { button.disabled = false; });
     });
   });
 
@@ -267,25 +309,29 @@ export function bindAdminActions(container, data) {
   }
 }
 
+function selectRegistrationLink(button) {
+  var input = button.closest('.admin-list-card').querySelector('input');
+  input.focus();
+  input.select();
+  feedbackDialog({ title: 'Скопируйте ссылку', message: input.value });
+}
+
+function refreshApplications() {
+  return renderAdminPanel().then(function () { activateAdminSection('applications'); });
+}
+
 function updateApplication(button, status) {
   button.disabled = true;
   API.updateAdminApplication(button.getAttribute('data-id'), status)
-    .then(function () {
+    .then(function (result) {
       return feedbackDialog({
-        title: status === 'approved' ? 'Заявка одобрена' : 'Заявка отклонена',
-        message:
-          status === 'approved'
-            ? 'Директор теперь может войти в приложение.'
-            : 'Доступ к приложению для пользователя закрыт.',
+        title: status === 'rejected' ? 'Заявка отклонена' : 'Аккаунт создан',
+        message: result.message,
       });
     })
-    .then(renderAdminPanel)
-    .catch(function (err) {
-      feedbackDialog({ title: 'Ошибка', message: err.message });
-    })
-    .finally(function () {
-      button.disabled = false;
-    });
+    .then(refreshApplications)
+    .catch(function (error) { feedbackDialog({ title: 'Не удалось обработать заявку', message: error.message }); })
+    .finally(function () { button.disabled = false; });
 }
 
 export function activateAdminSection(sectionName) {

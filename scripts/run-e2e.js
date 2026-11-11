@@ -1,11 +1,14 @@
 const path = require('path');
 const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
 
 const ROOT = path.resolve(__dirname, '..');
 const port = Number(process.env.E2E_PORT || 3100);
 const baseUrl = `http://127.0.0.1:${port}`;
 const serverPath = path.join(ROOT, 'server.js');
 const playwrightCli = require.resolve('@playwright/test/cli');
+const mailDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'gravitacia-e2e-mail-'));
 
 const testEnv = {
   ...process.env,
@@ -17,6 +20,7 @@ const testEnv = {
   ADMIN_PASSWORD: 'admin123',
   REDIS_ENABLED: 'false',
   REDIS_URL: '',
+  E2E_MAILBOX: path.join(mailDirectory, 'messages.jsonl'),
 };
 
 let serverProcess;
@@ -34,8 +38,10 @@ function stopProcess(child) {
 function shutdown(exitCode) {
   if (shuttingDown) return;
   shuttingDown = true;
+  process.exitCode = exitCode;
   stopProcess(testProcess);
   stopProcess(serverProcess);
+  fs.rmSync(mailDirectory, { recursive: true, force: true });
   setTimeout(() => process.exit(exitCode), 1000).unref();
 }
 
@@ -57,7 +63,7 @@ async function waitForHealth(timeoutMs) {
 }
 
 async function run() {
-  serverProcess = spawn(process.execPath, [serverPath], {
+  serverProcess = spawn(process.execPath, ['-r', path.join(ROOT, 'scripts/e2e-env.js'), serverPath], {
     cwd: ROOT,
     env: testEnv,
     stdio: ['ignore', 'pipe', 'pipe'],

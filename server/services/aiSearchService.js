@@ -2,9 +2,8 @@ const crypto = require('crypto');
 const { db } = require('../db');
 const directorsService = require('./directorsService');
 const logger = require('../logger');
+const { getAiClient, getOutputText } = require('./aiClient');
 
-const EMBEDDING_MODEL = process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small';
-const ANSWER_MODEL = process.env.OPENAI_ANSWER_MODEL || 'gpt-5.4-mini';
 const MAX_INDEXED_DIRECTORS = 2500;
 const AI_CANDIDATE_LIMIT = Number(process.env.AI_CANDIDATE_LIMIT) || 12;
 const AI_RESULT_LIMIT = Number(process.env.AI_RESULT_LIMIT) || 5;
@@ -35,10 +34,6 @@ const AI_STOP_WORDS = new Set([
   'могу',
   'хочу',
 ]);
-
-function getOpenAiKey() {
-  return (process.env.OPENAI_API_KEY || '').trim();
-}
 
 function hashText(text) {
   return crypto.createHash('sha256').update(text || '').digest('hex');
@@ -127,26 +122,20 @@ function getMatchableText(sourceText) {
     .join('\n');
 }
 
-async function requestOpenAi(path, payload) {
-  const apiKey = getOpenAiKey();
-  if (!apiKey) {
-    const err = new Error('AI-поиск пока не подключён: задайте OPENAI_API_KEY в Render.');
+async function requestAi(client, path, payload) {
+  let response;
+  try {
+    response = await client.request(path, payload, 25000);
+  } catch (_) {
+    const err = new Error('Не удалось связаться с AI-сервисом поиска.');
     err.status = 503;
     throw err;
   }
-  const response = await fetch('https://api.openai.com/v1/' + path, {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + apiKey,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const err = new Error((data && data.error && data.error.message) || 'AI-сервис временно недоступен.');
     err.status = response.status >= 500 ? 503 : 400;
-    logger.warn('ai.openai_failed', {
+    logger.warn('ai.provider_failed', {
       path,
       model: payload && payload.model,
       status: response.status,
@@ -154,7 +143,7 @@ async function requestOpenAi(path, payload) {
     });
     throw err;
   }
-  logger.info('ai.openai_ok', {
+  logger.info('ai.provider_ok', {
     path,
     model: payload && payload.model,
     inputTokens: data && data.usage && (data.usage.input_tokens || data.usage.prompt_tokens || data.usage.total_tokens),
@@ -163,10 +152,11 @@ async function requestOpenAi(path, payload) {
   return data;
 }
 
-async function createEmbedding(input) {
-  const data = await requestOpenAi('embeddings', {
-    model: EMBEDDING_MODEL,
+async function createEmbedding(client, model, input) {
+  const data = await requestAi(client, 'embeddings', {
+    model,
     input: input.slice(0, 12000),
+    encoding_format: 'float',
   });
   const embedding = data && data.data && data.data[0] && data.data[0].embedding;
   if (!Array.isArray(embedding)) {
@@ -201,7 +191,8 @@ function parseEmbeddingJson(value) {
 }
 
 async function reindexDirectorAi(userId) {
-  if (!getOpenAiKey()) return { skipped: true, reason: 'not_configured' };
+  const client = getAiClient();
+  if (!client) return { skipped: true, reason: 'not_configured' };
   const parts = await fetchProfileRows(userId);
   if (!parts) {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(userId);
@@ -209,29 +200,31 @@ async function reindexDirectorAi(userId) {
   }
   const sourceText = buildAiProfileText(parts);
   const sourceHash = hashText(sourceText);
-  const existing = await db.prepare('SELECT source_hash FROM director_ai_profiles WHERE user_id = ?').get(userId);
-  if (existing && existing.source_hash === sourceHash) return { indexed: false, unchanged: true };
-  const embedding = await createEmbedding(sourceText);
+  const model = client.profileEmbeddingModel;
+  const existing = await db
+    .prepare('SELECT source_hash, embedding_model FROM director_ai_profiles WHERE user_id = ?')
+    .get(userId);
+  if (existing?.source_hash === sourceHash && existing.embedding_model === model) {
+    return { indexed: false, unchanged: true };
+  }
+  const embedding = await createEmbedding(client, model, sourceText);
   await db
     .prepare(
-      `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, updated_at)
-       VALUES (?, ?, ?, ?, NOW())
+      `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
+       VALUES (?, ?, ?, ?, ?, NOW())
        ON CONFLICT (user_id) DO UPDATE SET
          source_hash = EXCLUDED.source_hash,
          source_text = EXCLUDED.source_text,
          embedding_json = EXCLUDED.embedding_json,
+         embedding_model = EXCLUDED.embedding_model,
          updated_at = NOW()`
     )
-    .run(userId, sourceHash, sourceText, JSON.stringify(embedding));
+    .run(userId, sourceHash, sourceText, JSON.stringify(embedding), model);
   return { indexed: true };
 }
 
 async function ensureAiIndex() {
-  if (!getOpenAiKey()) {
-    const err = new Error('AI-поиск пока не подключён: задайте OPENAI_API_KEY в Render.');
-    err.status = 503;
-    throw err;
-  }
+  getAiClient('AI-поиск');
   const rows = await db
     .prepare(
       `SELECT id
@@ -254,42 +247,14 @@ function buildDeterministicReason(query, sourceText) {
   return 'Профиль близок по смыслу к запросу: ' + normalizeText(query).slice(0, 160);
 }
 
-// eslint-disable-next-line no-unused-vars
-async function explainMatches(query, matches) {
-  if (!matches.length) return [];
-  const compact = matches.map((match, index) => ({
-    rank: index + 1,
-    name: match.director.name,
-    school: match.director.school,
-    source: match.sourceText.slice(0, 900),
-  }));
-  const data = await requestOpenAi('responses', {
-    model: ANSWER_MODEL,
-    input:
-      'Ты помогаешь директорам школ найти коллег с релевантным опытом. ' +
-      'По запросу пользователя кратко объясни, почему каждый кандидат подходит. ' +
-      'Ответ верни строго JSON массивом объектов {"rank": number, "reason": string}. ' +
-      'Не выдумывай факты, опирайся только на source.\n\n' +
-      'Запрос: ' + query + '\n\nКандидаты:\n' + JSON.stringify(compact),
-  });
-  const outputText = data.output_text || (data.output && data.output.map((o) => JSON.stringify(o)).join('\n')) || '';
-  try {
-    const parsed = JSON.parse(outputText);
-    if (Array.isArray(parsed)) return parsed;
-  } catch (_) {
-    // fall back below
-  }
-  return [];
-}
-
 // ЭТАП 1 двухэтапного анализа: LLM интерпретирует запрос — формулирует
 // суть задачи и ключевые темы с синонимами («травля» → «буллинг», «конфликт»).
 // Темы расширяют и семантический (embedding), и лексический поиск.
 // При любом сбое возвращает null — поиск идёт по исходному запросу, как раньше.
-async function extractIntent(query) {
+async function extractIntent(client, query) {
   try {
-    const data = await requestOpenAi('responses', {
-      model: ANSWER_MODEL,
+    const data = await requestAi(client, 'responses', {
+      model: client.answerModel,
       input:
         'Ты анализируешь запрос директора школы, который ищет коллег с уже реализованным релевантным опытом. ' +
         'Определи: (1) какую задачу хочет решить пользователь; (2) ключевые темы для поиска — 5-12 слов на русском, ' +
@@ -297,7 +262,7 @@ async function extractIntent(query) {
         'Ответ верни строго одним JSON-объектом без пояснений: {"task": "краткая формулировка задачи", "keywords": ["слово1", "слово2"]}.\n\n' +
         'Запрос: ' + query,
     });
-    const outputText = data.output_text || (data.output && data.output.map((o) => JSON.stringify(o)).join('\n')) || '';
+    const outputText = getOutputText(data);
     const jsonMatch = outputText.match(/\{[\s\S]*\}/);
     if (!jsonMatch) return null;
     const parsed = JSON.parse(jsonMatch[0]);
@@ -315,7 +280,7 @@ async function extractIntent(query) {
   }
 }
 
-async function validateRelevantMatches(query, intent, matches) {
+async function validateRelevantMatches(client, query, intent, matches) {
   if (!matches.length) return [];
   const compact = matches.map((match, index) => ({
     rank: index + 1,
@@ -323,8 +288,8 @@ async function validateRelevantMatches(query, intent, matches) {
     school: match.director.school,
     source: match.sourceText.slice(0, 900),
   }));
-  const data = await requestOpenAi('responses', {
-    model: ANSWER_MODEL,
+  const data = await requestAi(client, 'responses', {
+    model: client.answerModel,
     input:
       'Ты помогаешь директорам школ найти коллег с уже реализованным релевантным опытом. ' +
       'Для каждого кандидата реши, подходит ли он под запрос пользователя. ' +
@@ -338,7 +303,7 @@ async function validateRelevantMatches(query, intent, matches) {
       (intent ? '\nИнтерпретация задачи: ' + intent.task + '\nКлючевые темы: ' + intent.keywords.join(', ') : '') +
       '\n\nКандидаты:\n' + JSON.stringify(compact),
   });
-  const outputText = data.output_text || (data.output && data.output.map((o) => JSON.stringify(o)).join('\n')) || '';
+  const outputText = getOutputText(data);
   try {
     const parsed = JSON.parse(outputText);
     if (Array.isArray(parsed)) return parsed;
@@ -355,28 +320,29 @@ async function searchDirectors(viewer, query) {
     err.status = 400;
     throw err;
   }
-  // Этап 1: понять задачу и расширить её синонимами. При сбое intent = null,
-  // и поиск работает по исходному тексту запроса (запасной режим).
-  const intent = await extractIntent(q);
-  const semanticQuery = intent ? q + '\nЗадача: ' + intent.task + '\nТемы: ' + intent.keywords.join(', ') : q;
-  const lexicalQuery = intent ? q + ' ' + intent.keywords.join(' ') : q;
-
-  // Этап 2: семантическое ранжирование по расширенному запросу.
-  const queryEmbedding = await createEmbedding(semanticQuery);
+  const client = getAiClient('AI-поиск');
   const rows = await db
     .prepare(
       `SELECT aip.user_id, aip.source_text, aip.embedding_json
        FROM director_ai_profiles aip
        JOIN users u ON u.id = aip.user_id
-       WHERE u.role = 'director' AND u.approval_status = 'approved' AND u.id <> ?`
+       WHERE u.role = 'director' AND u.approval_status = 'approved' AND u.id <> ?
+         AND aip.embedding_model = ?`
     )
-    .all(viewer.id);
+    .all(viewer.id, client.profileEmbeddingModel);
   if (!rows.length) {
     const err = new Error('AI-индекс ещё не подготовлен. Администратору нужно запустить переиндексацию профилей.');
     err.status = 409;
     throw err;
   }
 
+  // Этап 1: понять задачу и расширить её синонимами. При сбое используем исходный запрос.
+  const intent = await extractIntent(client, q);
+  const semanticQuery = intent ? q + '\nЗадача: ' + intent.task + '\nТемы: ' + intent.keywords.join(', ') : q;
+  const lexicalQuery = intent ? q + ' ' + intent.keywords.join(' ') : q;
+
+  // Этап 2: семантическое ранжирование по расширенному запросу.
+  const queryEmbedding = await createEmbedding(client, client.queryEmbeddingModel, semanticQuery);
   const ranked = rows
     .map((row) => {
       const embedding = parseEmbeddingJson(row.embedding_json);
@@ -412,7 +378,7 @@ async function searchDirectors(viewer, query) {
   let validations = [];
   let validationError = null;
   try {
-    validations = await validateRelevantMatches(q, intent, matches);
+    validations = await validateRelevantMatches(client, q, intent, matches);
   } catch (err) {
     validationError = err;
     logger.warn('ai.validation_failed', { message: err.message });

@@ -287,6 +287,18 @@ export var API = (function () {
     getAdminApplications: function () {
       return request('GET', '/api/admin/applications');
     },
+    getRegistrationLinks: function () {
+      return request('GET', '/api/admin/registration-links');
+    },
+    createRegistrationLink: function (maxRegistrations) {
+      return request('POST', '/api/admin/registration-links', { maxRegistrations: maxRegistrations });
+    },
+    revokeRegistrationLink: function (id) {
+      return request('DELETE', '/api/admin/registration-links/' + id);
+    },
+    resendAccountCredentials: function (id) {
+      return request('POST', '/api/admin/applications/' + id + '/resend-credentials');
+    },
     updateAdminApplication: function (id, status) {
       return request('PUT', '/api/admin/applications/' + id, { status: status });
     },

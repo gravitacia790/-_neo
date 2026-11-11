@@ -193,3 +193,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.registration-link-label { display: block; font-size: .85rem; margin: 10px 0; }
+.registration-link-input, #registrationLinkLimit { display: block; box-sizing: border-box; width: 100%; min-height: 44px; padding: 10px; border: 1px solid #c7ced1; border-radius: 8px; background: #fff; color: #26343a; margin-top: 6px; }
+.admin-application-card small { overflow-wrap: anywhere; }
+.registration-note { max-width: 430px; font-size: .85rem; line-height: 1.6; color: #596973; margin: 20px auto; }
+.admin-application-actions { flex-wrap: wrap; }
+.admin-application-actions .ghost-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px; border: 1px solid var(--border-faint); border-radius: 10px; background: #fff; color: var(--charcoal); font-family: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
+.admin-application-actions button:focus-visible { outline: 3px solid #8f293a55; outline-offset: 2px; }
+.admin-application-actions button:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 600px) { .admin-application-actions { flex-direction: column; } }

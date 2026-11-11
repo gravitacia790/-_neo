@@ -69,7 +69,7 @@ function createApp(options) {
         level: 'info',
         event: 'http.request',
         method: tokens.method(req, res),
-        path: tokens.url(req, res),
+        path: tokens.url(req, res).replace(/(\/join\/|\/api\/auth\/invitations\/)[^/?]+/g, '$1[invitation]'),
         status: Number(tokens.status(req, res)),
         duration_ms: Number(tokens['response-time'](req, res)),
       });
@@ -161,6 +161,11 @@ function createApp(options) {
   app.use('/api/development', require('./server/routes/development'));
   app.use('/api/docs', require('./server/routes/docs'));
 
+  app.get('/join/:token', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.sendFile(path.join(__dirname, 'public', 'invitation.html'));
+  });
   app.use(express.static(path.join(__dirname, 'public')));
   app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));

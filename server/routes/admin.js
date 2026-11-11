@@ -5,9 +5,8 @@ const authRequired = require('../middleware/authRequired');
 const adminRequired = require('../middleware/adminRequired');
 const { safe } = require('../middleware/safe');
 const { sendPushToMany } = require('../push');
-const { insertNotification, insertNotificationsForUsers, notifyUser } = require('../ws');
-const { reindexDirector } = require('../services/directorsService');
-const { sendRegistrationDecision } = require('../services/notifier');
+const { insertNotificationsForUsers, notifyUser } = require('../ws');
+const registration = require('../services/registrationService');
 
 const router = express.Router();
 
@@ -31,6 +30,9 @@ const announcementSchema = z.object({
 const approvalSchema = z.object({
   status: z.enum(['approved', 'rejected']),
 });
+const registrationLinkSchema = z.object({
+  maxRegistrations: z.number().int().min(1).max(2147483647).nullish(),
+}).strict();
 const userIdSchema = z.coerce.number().int().positive();
 
 function serializeMaterial(row) {
@@ -81,81 +83,49 @@ async function getAnnouncementRecipients(audience) {
   return db.prepare("SELECT id FROM users WHERE role = 'admin' OR approval_status = 'approved'").all();
 }
 
-router.get(
-  '/applications',
-  safe('admin')(async (req, res) => {
-    const rows = await db
-      .prepare(
-        `SELECT id, name, email, phone, approval_status, created_at
-         FROM users
-         WHERE role = 'director' AND approval_status IN ('pending', 'rejected')
-         ORDER BY CASE WHEN approval_status = 'pending' THEN 0 ELSE 1 END, created_at DESC`
-      )
-      .all();
-    res.json({
-      applications: rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        email: row.email,
-        phone: row.phone || '',
-        status: row.approval_status,
-        createdAt: row.created_at,
-      })),
-    });
-  })
-);
+router.get('/registration-links', safe('admin')(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ links: await registration.listLinks() });
+}));
 
-router.put(
-  '/applications/:id',
-  safe('admin')(async (req, res) => {
-    const parsedId = userIdSchema.safeParse(req.params.id);
-    const parsed = approvalSchema.safeParse(req.body);
-    if (!parsedId.success || !parsed.success) {
-      return res.status(400).json({ error: 'Некорректные данные заявки' });
-    }
-    const user = await db
-      .prepare(
-        `SELECT id, name, email, role
-         FROM users
-         WHERE id = ?
-           AND role = 'director'
-           AND approval_status IN ('pending', 'rejected')`
-      )
-      .get(parsedId.data);
-    if (!user) return res.status(404).json({ error: 'Заявка не найдена' });
+router.post('/registration-links', safe('admin')(async (req, res) => {
+  const parsed = registrationLinkSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Укажите целое положительное число регистраций.' });
+  res.status(201).json({ link: await registration.createLink(req.user.id, parsed.data.maxRegistrations ?? null) });
+}));
 
-    await db
-      .prepare(
-        `UPDATE users
-         SET approval_status = ?, approved_at = ?, approved_by = ?
-         WHERE id = ?`
-      )
-      .run(
-        parsed.data.status,
-        parsed.data.status === 'approved' ? new Date().toISOString() : null,
-        req.user.id,
-        user.id
-    );
-    if (parsed.data.status === 'approved') {
-      await reindexDirector(user.id);
-    } else {
-      await db.prepare('DELETE FROM director_search WHERE user_id = ?').run(user.id);
-    }
-    const approved = parsed.data.status === 'approved';
-    const notificationTitle = approved ? 'Регистрация подтверждена' : 'Заявка отклонена';
-    const notificationMessage = approved
-      ? 'Администратор подтвердил вашу регистрацию. Теперь вы можете войти в приложение.'
-      : 'Администратор отклонил вашу заявку. Для уточнения причины обратитесь к администратору проекта.';
-    await insertNotification(user.id, 'registration_decision', notificationTitle, notificationMessage);
-    notifyUser(user.id, 'registration_decision', {
-      title: notificationTitle,
-      message: notificationMessage,
-      status: parsed.data.status,
-    });
-    await sendRegistrationDecision(user, parsed.data.status);
-    res.json({ ok: true, status: parsed.data.status });
-  })
-);
+router.delete('/registration-links/:id', safe('admin')(async (req, res) => {
+  const parsed = userIdSchema.safeParse(req.params.id);
+  if (!parsed.success) return res.status(400).json({ error: 'Некорректная ссылка' });
+  res.json(await registration.revokeLink(parsed.data));
+}));
+
+router.get('/applications', safe('admin')(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ applications: await registration.listApplications() });
+}));
+
+router.put('/applications/:id', safe('admin')(async (req, res) => {
+  const parsedId = userIdSchema.safeParse(req.params.id);
+  const parsed = approvalSchema.safeParse(req.body);
+  if (!parsedId.success || !parsed.success) return res.status(400).json({ error: 'Некорректные данные заявки' });
+  try {
+    res.json(parsed.data.status === 'approved'
+      ? await registration.issueCredentials(req.user.id, parsedId.data)
+      : await registration.rejectApplication(req.user.id, parsedId.data));
+  } catch (error) {
+    if (error.status === 503) return res.status(503).json({ error: error.message });
+    throw error;
+  }
+}));
+
+router.post('/applications/:id/resend-credentials', safe('admin')(async (req, res) => {
+  const parsed = userIdSchema.safeParse(req.params.id);
+  if (!parsed.success) return res.status(400).json({ error: 'Некорректная заявка' });
+  try { res.json(await registration.issueCredentials(req.user.id, parsed.data, true)); }
+  catch (error) {
+    if (error.status === 503) return res.status(503).json({ error: error.message });
+    throw error;
+  }
+}));
 
 router.get(
   '/users',
@@ -214,7 +184,7 @@ router.get(
       .prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'director' AND approval_status = 'approved'")
       .get();
     const pendingApplications = await db
-      .prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'director' AND approval_status = 'pending'")
+      .prepare("SELECT COUNT(*) AS c FROM registration_applications WHERE status = 'pending'")
       .get();
     const active7 = await db
       .prepare(
