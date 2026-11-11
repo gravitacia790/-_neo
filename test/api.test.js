@@ -31,6 +31,11 @@ const sendCredentials = vi.spyOn(notifier, 'sendAccountCredentials').mockImpleme
   issuedPasswords.set(user.email, password);
   return { sent: true };
 });
+const registrationCodes = new Map();
+const sendRegistrationCode = vi.spyOn(notifier, 'sendRegistrationCode').mockImplementation(async (email, code) => {
+  registrationCodes.set(email, code);
+  return { sent: true };
+});
 let invitationToken;
 let adminToken;
 const chosenPassword = 'DirectorPass2026';
@@ -471,6 +476,58 @@ describe('Invitation registration', () => {
     expect(Number((await db.prepare('SELECT COUNT(*) AS c FROM users WHERE email = ?').get('legacy@school.ru')).c)).toBe(1);
     const login = await apiPost('/api/auth/login').send({ email: 'legacy@school.ru', password: issuedPasswords.get('legacy@school.ru') });
     expect(login.status).toBe(200);
+  });
+});
+
+describe('Invitation email verification', () => {
+  const createLink = () => apiPost('/api/admin/registration-links')
+    .set('Authorization', `Bearer ${adminToken}`).send({ maxRegistrations: 1, verifyEmail: true });
+  const register = (link, email) => apiPost('/api/auth/register')
+    .send({ name: 'Verified Director', email, inviteToken: link.path.split('/').pop(), ...registrationPasswords });
+  const confirm = (verificationId, code) => apiPost('/api/auth/register/confirm').send({ verificationId, code });
+
+  it('creates access once after a correct code, and counts only confirmed accounts toward the link limit', async () => {
+    const { body: { link } } = await createLink();
+    const first = 'verify-first@school.ru';
+    const second = 'verify-second@school.ru';
+    const start = await register(link, first);
+    expect(start.status).toBe(202);
+    expect(start.body).toMatchObject({ verificationRequired: true, expiresInMinutes: 10 });
+    expect(start.body.code).toBeUndefined();
+    const verificationId = start.body.verificationId;
+    const code = registrationCodes.get(first);
+    expect(code).toMatch(/^\d{6}$/);
+    const other = await register(link, second);
+    expect(other.status).toBe(202);
+    const login = () => apiPost('/api/auth/login').send({ email: first, password: chosenPassword });
+    expect((await login()).status).toBe(401);
+    expect((await confirm(verificationId, code === '000000' ? '000001' : '000000')).status).toBe(400);
+    const confirmations = await Promise.all([confirm(verificationId, code), confirm(verificationId, code)]);
+    expect(confirmations.map((res) => res.status).sort()).toEqual([201, 400]);
+    expect((await confirm(other.body.verificationId, registrationCodes.get(second))).status).toBe(410);
+    expect((await login()).body.user).toMatchObject({ email: first, role: 'director' });
+    const applications = await apiGet('/api/admin/applications').set('Authorization', `Bearer ${adminToken}`);
+    const application = applications.body.applications.find((item) => item.email === first);
+    expect(application).toMatchObject({ status: 'approved', linkId: link.id, canRetryDelivery: false });
+    expect(application.emailVerifiedAt).toBeTruthy();
+  });
+
+  it('rejects expired codes, limits guesses, and leaves room when delivery fails', async () => {
+    const { body: { link } } = await createLink();
+    const email = 'verify-retry@school.ru';
+    sendRegistrationCode.mockResolvedValueOnce({ sent: false });
+    expect((await register(link, email)).status).toBe(503);
+    const expired = await register(link, email);
+    await db.prepare("UPDATE registration_verifications SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = ?")
+      .run(expired.body.verificationId);
+    expect((await confirm(expired.body.verificationId, registrationCodes.get(email))).status).toBe(400);
+    const fresh = await register(link, email);
+    expect(fresh.status).toBe(202);
+    const code = registrationCodes.get(email);
+    for (let i = 0; i < 5; i++) {
+      expect((await confirm(fresh.body.verificationId, code === '000000' ? '000001' : '000000')).status).toBe(400);
+    }
+    expect((await confirm(fresh.body.verificationId, code)).status).toBe(429);
   });
 });
 

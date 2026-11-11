@@ -13,6 +13,7 @@ input { width: 100%; min-width: 0; height: 48px; border: 1px solid #bbc6c8; bord
 input:focus { outline: 3px solid #8f293a33; border-color: #8f293a; }
 button { width: 100%; min-height: 48px; border: 0; border-radius: 10px; background: #8f293a; color: white; font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer; }
 button:disabled { opacity: .65; cursor: wait; }
+.invitation-secondary { background: transparent; color: #8f293a; }
 .invitation-error { color: #a32131; }
 .invitation-login { display: block; margin-top: 28px; color: #596973; font-size: 14px; }
 [hidden] { display: none !important; }

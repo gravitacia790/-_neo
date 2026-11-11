@@ -86,6 +86,13 @@ function resetCodeEmail(code, minutes) {
   return { subject, text, html };
 }
 
+async function sendRegistrationCode(email, code, minutes) {
+  const subject = 'Код подтверждения регистрации — Гравитация';
+  const text = `Код подтверждения почты для регистрации в «Гравитации»: ${code}\n\n` +
+    `Код действует ${minutes} минут. Если вы не регистрировались, проигнорируйте письмо.`;
+  return sendEmail(email, subject, text);
+}
+
 function escapeHtml(value) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -162,6 +169,7 @@ async function sendPasswordResetCode(targets, code, minutes) {
 }
 
 module.exports = {
+  sendRegistrationCode,
   sendAccountCredentials,
   sendEmail,
   sendPasswordResetCode,

@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { readCredentials } = require('./helpers/registration');
 
-test('administrator limits an invitation and approves login with the password chosen by the director', async ({
+test('director confirms email and signs in without manual approval on a limited invitation', async ({
   page,
 }) => {
   const email = 'invitation-flow-' + Date.now() + '@school.ru';
@@ -17,6 +17,7 @@ test('administrator limits an invitation and approves login with the password ch
   await page.click('#moreRow button[data-tab="admin"]');
   await page.click('[data-admin-section="applications"]');
   await page.fill('#registrationLinkLimit', '1');
+  await expect(page.getByRole('checkbox', { name: 'Одобрять автоматически после подтверждения почты' })).toBeChecked();
   await page.click('#createRegistrationLinkBtn');
   const input = page.locator('.registration-link-input').first();
   await expect(input).toBeVisible();
@@ -46,7 +47,12 @@ test('administrator limits an invitation and approves login with the password ch
   await expect(page.locator('#invitationError')).toHaveText('Пароли не совпадают.');
   await page.fill('#invitationPasswordConfirmation', password);
   await page.click('#invitationSubmit');
-  await expect(page.getByRole('heading', { name: 'Заявка отправлена' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Подтвердите почту' })).toBeVisible();
+  const { code } = readCredentials(email);
+  expect(code).toMatch(/^\d{6}$/);
+  await page.fill('#invitationCode', code);
+  await page.click('#invitationConfirm');
+  await expect(page.getByRole('heading', { name: 'Регистрация завершена' })).toBeVisible();
 
   await page.goto(link);
   await expect(page.locator('#invitationStatus')).toHaveText('Лимит регистраций по этой ссылке исчерпан.');
@@ -61,23 +67,15 @@ test('administrator limits an invitation and approves login with the password ch
   await page.click('#moreNavBtn');
   await page.click('#moreRow button[data-tab="admin"]');
   await page.click('[data-admin-section="applications"]');
-  await expect(page.getByText('Лимит исчерпан. Подано заявок: 1 из 1')).toBeVisible();
+  await expect(page.getByText('Лимит исчерпан. Подтверждено регистраций: 1 из 1')).toBeVisible();
   const card = page.locator('.admin-application-card').filter({ hasText: email });
   await expect(card).toContainText('Иванов Иван Иванович');
   await page.getByRole('button', { name: 'Закрыть ссылку', exact: true }).click();
   await page.locator('[data-dialog-action="confirm"]').click();
   await expect(input).toHaveCount(0);
   await expect(card).toContainText(link);
-  await card.getByRole('button', { name: 'Создать аккаунт', exact: true }).click();
-  await expect(
-    page.getByText('Аккаунт создан. Подтверждение отправлено на почту директора.', { exact: true })
-  ).toBeVisible();
-  await page.locator('[data-dialog-action="ok"]').click();
-  await expect(page.locator('.admin-application-card').filter({ hasText: email })).toContainText(
-    'Подтверждение отправлено на почту'
-  );
-  const credentials = readCredentials(email);
-  expect(credentials.password).toBeNull();
+  await expect(card).toContainText('Почта подтверждена кодом');
+  await expect(card.getByRole('button', { name: 'Создать аккаунт', exact: true })).toHaveCount(0);
   await page.click('#logoutBtn');
   await page.click('#loginBtn');
   await page.fill('#loginEmail', email);

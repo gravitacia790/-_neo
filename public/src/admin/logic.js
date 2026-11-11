@@ -114,7 +114,8 @@ export function bindAdminActions(container, data) {
     var createLinkButton = createLinkForm.querySelector('#createRegistrationLinkBtn');
     var limit = createLinkForm.elements.maxRegistrations;
     createLinkButton.disabled = true;
-    API.createRegistrationLink(limit.value === '' ? null : limit.valueAsNumber).then(refreshApplications)
+    API.createRegistrationLink(limit.value === '' ? null : limit.valueAsNumber, createLinkForm.elements.verifyEmail.checked)
+      .then(refreshApplications)
       .catch(function (error) { feedbackDialog({ title: 'Не удалось создать ссылку', message: error.message }); })
       .finally(function () { createLinkButton.disabled = false; });
   });

@@ -123,8 +123,9 @@ export function buildApplicationsSection(applications, links) {
     var count = link.registrationCount || 0;
     var limit = link.maxRegistrations;
     var status = limit != null && count >= limit ? 'Лимит исчерпан' : 'Принимает заявки';
-    var usage = limit == null ? `Подано заявок: ${count}, без лимита` : `Подано заявок: ${count} из ${limit}`;
-    return h`<div class="admin-list-card"><strong>Ссылка от ${formatAdminDate(link.createdAt)}</strong><p>${status}. ${usage}</p><label class="registration-link-label">Ссылка для директоров<input class="registration-link-input" type="text" value="${url}" readonly></label><div class="admin-application-actions"><button class="ghost-btn copy-registration-link-btn" data-url="${url}">Копировать ссылку</button><button class="ghost-btn revoke-registration-link-btn" data-id="${link.id}">Закрыть ссылку</button></div></div>`;
+    var usageLabel = link.verifyEmail ? 'Подтверждено регистраций' : 'Подано заявок';
+    var usage = limit == null ? `${usageLabel}: ${count}, без лимита` : `${usageLabel}: ${count} из ${limit}`;
+    return h`<div class="admin-list-card"><strong>Ссылка от ${formatAdminDate(link.createdAt)}</strong><p>${status}. ${usage}</p><small>${link.verifyEmail ? 'Подтверждение по почте' : 'Ручное одобрение'}</small><label class="registration-link-label">Ссылка для директоров<input class="registration-link-input" type="text" value="${url}" readonly></label><div class="admin-application-actions"><button class="ghost-btn copy-registration-link-btn" data-url="${url}">Копировать ссылку</button><button class="ghost-btn revoke-registration-link-btn" data-id="${link.id}">Закрыть ссылку</button></div></div>`;
   });
   var cards = applications.map(function (item) {
     var approved = item.status === 'approved';
@@ -133,6 +134,7 @@ export function buildApplicationsSection(applications, links) {
     var mailLabel = item.deliveryStatus === 'sent' ? sentLabel
       : item.deliveryStatus === 'failed' ? 'Письмо не отправлено'
       : item.deliveryStatus === 'sending' ? 'Письмо отправляется'
+      : item.emailVerifiedAt ? 'Почта подтверждена кодом'
       : approved ? 'Доступен вход с выбранным паролем' : '';
     var approveLabel = item.usesChosenPassword ? 'Создать аккаунт' : 'Создать аккаунт и отправить письмо';
     return h`<div class="admin-list-card admin-application-card"><strong>${item.name}</strong><p>${item.email}</p><small>${statusLabel} • ${formatAdminDate(item.createdAt)}</small>${mailLabel ? h`<p>${mailLabel}${item.credentialsSentAt ? ' • ' + formatAdminDate(item.credentialsSentAt) : ''}</p>` : ''}<small>${item.linkPath ? 'По ссылке: ' + new URL(item.linkPath, window.location.origin).href : 'Заявка из предыдущей версии'}</small><div class="admin-application-actions">${!approved ? h`<button class="save-btn approve-application-btn" data-id="${item.id}">${approveLabel}</button>${item.status !== 'rejected' ? h`<button class="ghost-btn reject-application-btn" data-id="${item.id}">Отклонить</button>` : ''}` : item.canRetryDelivery ? h`<button class="save-btn resend-credentials-btn" data-id="${item.id}">Повторить отправку письма</button>` : ''}</div></div>`;
@@ -142,7 +144,8 @@ export function buildApplicationsSection(applications, links) {
     <form id="createRegistrationLinkForm" class="admin-form-card">
       <label class="registration-link-label" for="registrationLinkLimit">Максимум регистраций по ссылке</label>
       <input id="registrationLinkLimit" name="maxRegistrations" type="number" min="1" max="2147483647" step="1" placeholder="Без ограничения">
-      <p>Каждая отправленная заявка занимает одно место. Оставьте поле пустым для ссылки без лимита.</p>
+      <label class="registration-link-label"><input name="verifyEmail" type="checkbox" checked> Одобрять автоматически после подтверждения почты</label>
+      <p>При подтверждении почты место занимает завершённая регистрация. При ручном одобрении место занимает каждая заявка.</p>
       <button class="save-btn" id="createRegistrationLinkBtn" type="submit">Сгенерировать ссылку</button>
     </form>
     <div class="admin-card-list">${linkCards}</div>

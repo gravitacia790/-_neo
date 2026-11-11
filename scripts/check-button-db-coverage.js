@@ -32,6 +32,8 @@ const controls = [
   { id: 'backToLoginLink', apiMethod: null, kind: 'local' },
   { id: 'doResetBtn', apiMethod: 'resetPassword', kind: 'db' },
   { id: 'invitationSubmit', apiMethod: 'register', kind: 'db' },
+  { id: 'invitationConfirm', apiMethod: 'confirmRegistration', kind: 'db' },
+  { id: 'invitationBack', apiMethod: null, kind: 'local' },
   { id: 'createRegistrationLinkBtn', apiMethod: 'createRegistrationLink', kind: 'db' },
   { selector: '.approve-application-btn', apiMethod: 'updateAdminApplication', kind: 'db' },
   { selector: '.reject-application-btn', apiMethod: 'updateAdminApplication', kind: 'db' },
@@ -95,6 +97,7 @@ const API_ENDPOINTS = {
   updateAdminApplication: 'PUT /api/admin/applications/:id',
   resendAccountCredentials: 'POST /api/admin/applications/:id/resend-credentials',
   register: 'POST /api/auth/register',
+  confirmRegistration: 'POST /api/auth/register/confirm',
   login: 'POST /api/auth/login',
   logout: 'POST /api/auth/logout',
   forgotPassword: 'POST /api/auth/forgot-password',
@@ -123,6 +126,7 @@ const API_ENDPOINTS = {
 
 const KNOWN_DB_BACKED_ENDPOINTS = new Set([
   'POST /api/auth/register',
+  'POST /api/auth/register/confirm',
   'POST /api/admin/registration-links',
   'DELETE /api/admin/registration-links/:id',
   'PUT /api/admin/applications/:id',
@@ -314,6 +318,7 @@ function buildEndpointCoverage() {
 function addKnownAuthRoutes(endpoints) {
   const known = [
     'POST /api/auth/register',
+    'POST /api/auth/register/confirm',
     'POST /api/auth/login',
     'POST /api/auth/logout',
     'POST /api/auth/forgot-password',

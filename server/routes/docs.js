@@ -67,7 +67,7 @@ const SPEC = {
     '/api/auth/register': {
       post: {
         tags: ['Auth'],
-        summary: 'Подать заявку по приглашению (аккаунт создаёт администратор)',
+        summary: 'Подать заявку или запросить код подтверждения почты по приглашению',
         security: [],
         requestBody: {
           required: true,
@@ -90,14 +90,17 @@ const SPEC = {
         },
         responses: {
           202: {
-            description: 'Заявка создана и ожидает подтверждения администратора',
+            description: 'Заявка ожидает решения администратора или отправлен код подтверждения почты',
             content: {
               'application/json': {
                 schema: {
                   type: 'object',
                   properties: {
                     ok: { type: 'boolean' },
-                    pendingApproval: { type: 'boolean', example: true },
+                    pendingApproval: { type: 'boolean', example: true, description: 'Для ссылки с ручным одобрением' },
+                    verificationRequired: { type: 'boolean', description: 'Для ссылки с подтверждением почты' },
+                    verificationId: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+                    expiresInMinutes: { type: 'integer', example: 10 },
                     message: { type: 'string' },
                   },
                 },
@@ -106,6 +109,28 @@ const SPEC = {
           },
           409: { description: 'Email занят' },
           410: { description: 'Лимит регистраций исчерпан' },
+        },
+      },
+    },
+    '/api/auth/register/confirm': {
+      post: {
+        tags: ['Auth'], summary: 'Подтвердить почту кодом из письма и создать аккаунт', security: [],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: {
+            type: 'object',
+            properties: { verificationId: { type: 'string', pattern: '^[a-f0-9]{64}$' }, code: { type: 'string', pattern: '^[0-9]{6}$' } },
+            required: ['verificationId', 'code'],
+            additionalProperties: false,
+          } } },
+        },
+        responses: {
+          201: { description: 'Почта подтверждена, аккаунт создан' },
+          400: { description: 'Неверный или просроченный код' },
+          404: { description: 'Приглашение закрыто' },
+          409: { description: 'Email занят' },
+          410: { description: 'Лимит регистраций исчерпан' },
+          429: { description: 'Превышено число попыток' },
         },
       },
     },
@@ -122,7 +147,10 @@ const SPEC = {
         tags: ['Admin'], summary: 'Создать ссылку приглашения',
         requestBody: {
           content: { 'application/json': { schema: {
-            type: 'object', properties: { maxRegistrations: { type: 'integer', minimum: 1, maximum: 2147483647, nullable: true } },
+            type: 'object', properties: {
+              maxRegistrations: { type: 'integer', minimum: 1, maximum: 2147483647, nullable: true },
+              verifyEmail: { type: 'boolean', default: false, description: 'Автоматически одобрить после подтверждения почты' },
+            },
           } } },
         },
         responses: { 201: { description: 'Ссылка создана' } },

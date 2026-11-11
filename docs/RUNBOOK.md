@@ -294,7 +294,9 @@ Configure SMTP, MAIL_FROM and the canonical APP_URL to send account emails in pr
 
 Migration 022 creates registration_links and registration_applications and imports pending/rejected legacy users without deleting them. Existing approved accounts are unchanged. Application IDs are independent from user IDs. Back up the database before applying migrations.
 
-The administrator generates a link under Applications and may set a maximum number of submissions. Each successful application counts toward the limit, including applications later rejected. Applicants submit their name, email and password confirmation. Migration 024 adds the limit and password hash fields. Links created before migration 024 have no limit.
+The administrator generates a link under Applications and can set its limit. For new links created in the UI, email verification is selected by default. It requires SMTP. The six-digit code expires after 10 minutes and allows five guesses. Confirming the code creates the approved account and uses one place on the link. For manual approval links, each submission counts toward the limit, including applications later rejected.
+
+Migration 024 adds limits and chosen passwords. Migration 025 adds email verification. Existing links keep manual approval. API clients can pass `verifyEmail: true` when creating a link to enable email verification.
 
 The account and its password hash are saved in a transaction. SMTP runs after commit. The confirmation email for an application with a chosen password includes the login URL and email address. Retrying that email preserves the password. For older applications, a retry generates a fresh password for the same account. The application API stores and returns no plaintext passwords.
 

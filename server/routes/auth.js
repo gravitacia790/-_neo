@@ -36,6 +36,11 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+const registrationConfirmationSchema = z.object({
+  verificationId: z.string().regex(/^[a-f0-9]{64}$/),
+  code: z.string().regex(/^\d{6}$/),
+}).strict();
+
 const forgotPasswordSchema = z.object({
   email: z
     .string()
@@ -71,8 +76,8 @@ function clearTokenCookie(res) {
 }
 
 router.get('/invitations/:token', safe('auth')(async (req, res) => {
-  await registration.getActiveLink(req.params.token);
-  res.set('Cache-Control', 'no-store').json({ active: true });
+  const link = await registration.getActiveLink(req.params.token);
+  res.set('Cache-Control', 'no-store').json({ active: true, verifyEmail: link.verify_email });
 }));
 
 router.post(
@@ -85,7 +90,17 @@ router.post(
       );
       return res.status(400).json({ error: passwordError?.message || 'Заполните все поля заявки корректно.' });
     }
-    res.status(202).json(await registration.submitApplication(parsed.data));
+    const result = await registration.submitApplication(parsed.data);
+    res.set('Cache-Control', 'no-store').status(result.error ? 503 : 202).json(result);
+  })
+);
+
+router.post(
+  '/register/confirm',
+  safe('auth')(async (req, res) => {
+    const parsed = registrationConfirmationSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Введите шестизначный код из письма.' });
+    res.set('Cache-Control', 'no-store').status(201).json(await registration.confirmEmail(parsed.data));
   })
 );
 

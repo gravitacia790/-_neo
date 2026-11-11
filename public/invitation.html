@@ -13,7 +13,7 @@
   <main class="invitation-card" aria-labelledby="invitationTitle">
     <a class="invitation-brand" href="/">Гравитация</a>
     <h1 id="invitationTitle">Присоединиться к сообществу</h1>
-    <p>После одобрения заявки вы сможете войти с указанной почтой и выбранным паролем.</p>
+    <p id="invitationHint" hidden></p>
     <p id="invitationStatus" role="status" aria-live="polite">Проверяем приглашение…</p>
     <form id="invitationForm" method="post" hidden>
       <div class="invitation-field">
@@ -44,7 +44,16 @@
       <p class="invitation-error" id="invitationError" role="alert" hidden></p>
       <button id="invitationSubmit" type="submit">Отправить данные</button>
     </form>
-    <a class="invitation-login" href="/">Уже есть аккаунт? Перейти ко входу</a>
+    <form id="invitationConfirmForm" method="post" hidden>
+      <div class="invitation-field">
+        <label for="invitationCode">Код из письма</label>
+        <input id="invitationCode" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+      </div>
+      <p class="invitation-error" id="invitationConfirmError" role="alert" hidden></p>
+      <button id="invitationConfirm" type="submit">Подтвердить почту</button>
+      <button class="invitation-secondary" id="invitationBack" type="button">Изменить почту или запросить новый код</button>
+    </form>
+    <a class="invitation-login" id="invitationLogin" href="/">Уже есть аккаунт? Перейти ко входу</a>
   </main>
 </body>
 </html>

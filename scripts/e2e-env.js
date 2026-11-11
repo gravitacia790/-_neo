@@ -15,4 +15,8 @@ if (process.env.E2E_MAILBOX) {
     fs.appendFileSync(process.env.E2E_MAILBOX, JSON.stringify({ email: user.email, password, loginUrl }) + '\n', { mode: 0o600 });
     return { sent: true };
   };
+  notifier.sendRegistrationCode = async (email, code) => {
+    fs.appendFileSync(process.env.E2E_MAILBOX, JSON.stringify({ email, code }) + '\n', { mode: 0o600 });
+    return { sent: true };
+  };
 }

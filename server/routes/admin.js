@@ -32,6 +32,7 @@ const approvalSchema = z.object({
 });
 const registrationLinkSchema = z.object({
   maxRegistrations: z.number().int().min(1).max(2147483647).nullish(),
+  verifyEmail: z.boolean().optional().default(false),
 }).strict();
 const userIdSchema = z.coerce.number().int().positive();
 
@@ -89,8 +90,9 @@ router.get('/registration-links', safe('admin')(async (req, res) => {
 
 router.post('/registration-links', safe('admin')(async (req, res) => {
   const parsed = registrationLinkSchema.safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ error: 'Укажите целое положительное число регистраций.' });
-  res.status(201).json({ link: await registration.createLink(req.user.id, parsed.data.maxRegistrations ?? null) });
+  if (!parsed.success) return res.status(400).json({ error: 'Проверьте настройки приглашения. Лимит должен быть целым положительным числом.' });
+  const { maxRegistrations, verifyEmail } = parsed.data;
+  res.status(201).json({ link: await registration.createLink(req.user.id, maxRegistrations ?? null, verifyEmail) });
 }));
 
 router.delete('/registration-links/:id', safe('admin')(async (req, res) => {

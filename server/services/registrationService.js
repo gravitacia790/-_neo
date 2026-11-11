@@ -7,6 +7,8 @@ const notifier = require('./notifier');
 const logger = require('../logger');
 
 const INVITATION_TOKEN_PATTERN = /^(?:[A-Za-z0-9_-]{16}|[a-f0-9]{64})$/;
+const VERIFICATION_MINUTES = 10;
+const MAX_VERIFICATION_ATTEMPTS = 5;
 let lastMemorySubmission = Promise.resolve();
 
 function fail(status, message) {
@@ -19,13 +21,14 @@ function serializeLink(row) {
   return {
     id: row.id, path: '/join/' + row.token, createdAt: row.created_at, revokedAt: row.revoked_at,
     maxRegistrations: row.max_registrations, registrationCount: Number(row.registration_count || 0),
+    verifyEmail: row.verify_email,
   };
 }
 
-async function createLink(adminId, maxRegistrations) {
+async function createLink(adminId, maxRegistrations, verifyEmail = false) {
   const result = await db.prepare(
-    'INSERT INTO registration_links (token, created_by, max_registrations) VALUES (?, ?, ?) RETURNING id'
-  ).run(crypto.randomBytes(12).toString('base64url'), adminId, maxRegistrations);
+    'INSERT INTO registration_links (token, created_by, max_registrations, verify_email) VALUES (?, ?, ?, ?) RETURNING id'
+  ).run(crypto.randomBytes(12).toString('base64url'), adminId, maxRegistrations, verifyEmail);
   return serializeLink(await db.prepare('SELECT * FROM registration_links WHERE id = ?').get(result.lastInsertRowid));
 }
 
@@ -52,6 +55,10 @@ async function getActiveLink(token, executor = db, lock = false) {
   const row = await executor.prepare(
     'SELECT * FROM registration_links WHERE token = ? AND revoked_at IS NULL' + (lock ? ' FOR UPDATE' : '')
   ).get(token);
+  return ensureLinkAvailable(executor, row);
+}
+
+async function ensureLinkAvailable(executor, row) {
   if (!row) fail(404, 'Ссылка недействительна или закрыта администратором.');
   if (row.max_registrations !== null) {
     const count = await executor.prepare('SELECT COUNT(*) AS used FROM registration_applications WHERE link_id = ?').get(row.id);
@@ -60,42 +67,115 @@ async function getActiveLink(token, executor = db, lock = false) {
   return row;
 }
 
-async function submitApplication(data) {
-  let applicationId;
+async function runRegistration(transaction) {
+  const submit = db.transaction(transaction);
   try {
-    const submit = db.transaction(async (trx) => {
-      // Lock the link before counting so concurrent submissions share the same limit.
-      const link = await getActiveLink(data.inviteToken, trx, true);
-      const user = await trx.prepare('SELECT id FROM users WHERE email = ?').get(data.email);
-      const existing = await trx.prepare('SELECT id FROM registration_applications WHERE email = ?').get(data.email);
-      if (user || existing) fail(409, 'Заявка или аккаунт с этой почтой уже существует. Обратитесь к администратору.');
-      const result = await trx.prepare(
-        `INSERT INTO registration_applications (link_id, name, email, password_hash, uses_chosen_password)
-         VALUES (?, ?, ?, ?, TRUE) RETURNING id`
-      ).run(link.id, data.name, data.email, hashPassword(data.password));
-      return result.lastInsertRowid;
-    });
-    if (process.env.NODE_ENV === 'test') {
-      // The in-memory database does not enforce SELECT FOR UPDATE.
-      const submission = lastMemorySubmission.then(submit);
-      lastMemorySubmission = submission.catch(() => {});
-      applicationId = await submission;
-    } else {
-      applicationId = await submit();
-    }
+    if (process.env.NODE_ENV !== 'test') return await submit();
+    // The in-memory database does not enforce SELECT FOR UPDATE.
+    const submission = lastMemorySubmission.then(submit);
+    lastMemorySubmission = submission.catch(() => {});
+    return await submission;
   } catch (error) {
     if (error.code === '23505') fail(409, 'Заявка с этой почтой уже существует.');
     throw error;
   }
-  await notifyAdminsAboutRegistration({ id: applicationId, name: data.name, email: data.email });
+}
+
+async function ensureEmailAvailable(trx, email) {
+  const user = await trx.prepare('SELECT id FROM users WHERE email = ?').get(email);
+  const existing = await trx.prepare('SELECT id FROM registration_applications WHERE email = ?').get(email);
+  if (user || existing) fail(409, 'Заявка или аккаунт с этой почтой уже существует. Обратитесь к администратору.');
+}
+
+function verificationHash(id, code) {
+  return crypto.createHmac('sha256', process.env.JWT_SECRET)
+    .update('registration-email:' + id + ':' + code)
+    .digest('hex');
+}
+
+async function submitApplication(data) {
+  const registration = await runRegistration(async (trx) => {
+    // Lock the link before counting so concurrent registrations share the same limit.
+    const link = await getActiveLink(data.inviteToken, trx, true);
+    await ensureEmailAvailable(trx, data.email);
+    if (link.verify_email) {
+      if (!notifier.emailConfigured()) return { error: 'Отправка кодов временно недоступна. Попробуйте позже.' };
+      const verificationId = crypto.randomBytes(32).toString('hex');
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      const expiresAt = new Date(Date.now() + VERIFICATION_MINUTES * 60000).toISOString();
+      await trx.prepare(
+        `INSERT INTO registration_verifications (id, link_id, name, email, password_hash, code_hash, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(verificationId, link.id, data.name, data.email, hashPassword(data.password), verificationHash(verificationId, code), expiresAt);
+      return { verificationId, code };
+    }
+    const result = await trx.prepare(
+      `INSERT INTO registration_applications (link_id, name, email, password_hash, uses_chosen_password)
+       VALUES (?, ?, ?, ?, TRUE) RETURNING id`
+    ).run(link.id, data.name, data.email, hashPassword(data.password));
+    return { applicationId: result.lastInsertRowid };
+  });
+  if (registration.error) return registration;
+  if (registration.verificationId) {
+    const { verificationId, code } = registration;
+    await db.prepare('DELETE FROM registration_verifications WHERE expires_at <= NOW()').run();
+    let sent = false;
+    try {
+      sent = (await notifier.sendRegistrationCode(data.email, code, VERIFICATION_MINUTES)).sent;
+    } catch (_) {
+      logger.warn('registration.verification_email_failed');
+    }
+    if (!sent) {
+      await db.prepare('DELETE FROM registration_verifications WHERE id = ?').run(verificationId);
+      return { error: 'Не удалось отправить код. Проверьте адрес почты и попробуйте ещё раз.' };
+    }
+    return { ok: true, verificationRequired: true, verificationId, expiresInMinutes: VERIFICATION_MINUTES };
+  }
+  await notifyAdminsAboutRegistration({ id: registration.applicationId, name: data.name, email: data.email });
   return { ok: true, pendingApproval: true, message: 'После одобрения заявки войдите с указанной почтой и выбранным паролем.' };
+}
+
+async function confirmEmail({ verificationId, code }) {
+  const result = await runRegistration(async (trx) => {
+    const pending = await trx.prepare(
+      'SELECT * FROM registration_verifications WHERE id = ? FOR UPDATE'
+    ).get(verificationId);
+    if (!pending || new Date(pending.expires_at).getTime() <= Date.now()) {
+      return { status: 400, message: 'Код недействителен или истёк. Запросите новый код.' };
+    }
+    if (pending.attempts >= MAX_VERIFICATION_ATTEMPTS) {
+      return { status: 429, message: 'Превышено число попыток. Запросите новый код.' };
+    }
+    const expected = Buffer.from(pending.code_hash, 'hex');
+    const received = Buffer.from(verificationHash(verificationId, code), 'hex');
+    if (!crypto.timingSafeEqual(expected, received)) {
+      await trx.prepare('UPDATE registration_verifications SET attempts = attempts + 1 WHERE id = ?').run(verificationId);
+      return { status: 400, message: 'Неверный код.' };
+    }
+    const link = await ensureLinkAvailable(trx, await trx.prepare(
+      'SELECT * FROM registration_links WHERE id = ? AND revoked_at IS NULL FOR UPDATE'
+    ).get(pending.link_id));
+    await ensureEmailAvailable(trx, pending.email);
+    const userId = await createDirectorAccount(trx, pending.name, pending.email, pending.password_hash, null);
+    await ensureRating(trx, userId);
+    await trx.prepare(
+      `INSERT INTO registration_applications
+       (link_id, name, email, status, user_id, uses_chosen_password, reviewed_at, email_verified_at)
+       VALUES (?, ?, ?, 'approved', ?, TRUE, NOW(), NOW())`
+    ).run(link.id, pending.name, pending.email, userId);
+    await trx.prepare('DELETE FROM registration_verifications WHERE id = ?').run(verificationId);
+    return { userId };
+  });
+  if (result.status) fail(result.status, result.message);
+  await indexDirector(result.userId);
+  return { ok: true, message: 'Почта подтверждена. Войдите с указанным email и выбранным паролем.' };
 }
 
 async function listApplications() {
   const emailConfigured = notifier.emailConfigured();
   const rows = await db.prepare(
     `SELECT a.id, a.name, a.email, a.status, a.created_at, a.reviewed_at, a.user_id, a.link_id,
-            a.delivery_status, a.credentials_sent_at, a.delivery_started_at, a.uses_chosen_password,
+            a.delivery_status, a.credentials_sent_at, a.delivery_started_at, a.uses_chosen_password, a.email_verified_at,
             l.token AS link_token
      FROM registration_applications a
      LEFT JOIN registration_links l ON l.id = a.link_id
@@ -106,10 +186,26 @@ async function listApplications() {
     createdAt: row.created_at, reviewedAt: row.reviewed_at, userId: row.user_id,
     linkId: row.link_id, linkPath: row.link_token ? '/join/' + row.link_token : null,
     deliveryStatus: row.delivery_status, credentialsSentAt: row.credentials_sent_at,
-    usesChosenPassword: row.uses_chosen_password,
-    canRetryDelivery: emailConfigured && row.status === 'approved' && row.delivery_status !== 'sent' &&
+    usesChosenPassword: row.uses_chosen_password, emailVerifiedAt: row.email_verified_at,
+    canRetryDelivery: emailConfigured && !row.email_verified_at && row.status === 'approved' && row.delivery_status !== 'sent' &&
       (row.delivery_status !== 'sending' || !row.delivery_started_at || Date.now() - new Date(row.delivery_started_at).getTime() >= 10 * 60 * 1000),
   }));
+}
+
+async function createDirectorAccount(trx, name, email, passwordHash, adminId) {
+  const result = await trx.prepare(
+    `INSERT INTO users (name, email, password_hash, role, approval_status, approved_at, approved_by)
+     VALUES (?, ?, ?, 'director', 'approved', NOW(), ?) RETURNING id`
+  ).run(name, email, passwordHash, adminId);
+  return result.lastInsertRowid;
+}
+
+async function ensureRating(trx, userId) {
+  await trx.prepare('INSERT INTO ratings (user_id, total_score, is_public) VALUES (?, 0, 0) ON CONFLICT (user_id) DO NOTHING').run(userId);
+}
+
+async function indexDirector(userId) {
+  try { await reindexDirector(userId); } catch (_) { logger.warn('registration.search_index_failed', { userId }); }
 }
 
 function getLoginUrl() {
@@ -126,7 +222,7 @@ async function issueCredentials(adminId, applicationId, retry = false) {
       const application = await trx.prepare('SELECT * FROM registration_applications WHERE id = ? FOR UPDATE').get(applicationId);
       if (!application) fail(404, 'Заявка не найдена.');
       if (retry) {
-        if (application.status !== 'approved' || !application.user_id || application.delivery_status === 'sent') {
+        if (application.status !== 'approved' || !application.user_id || application.email_verified_at || application.delivery_status === 'sent') {
           fail(409, 'Повторная отправка доступна только для аккаунта с недоставленным письмом.');
         }
         if (application.delivery_status === 'sending' && application.delivery_started_at &&
@@ -156,13 +252,9 @@ async function issueCredentials(adminId, applicationId, retry = false) {
       } else {
         const existing = await trx.prepare('SELECT id FROM users WHERE email = ?').get(application.email);
         if (existing) fail(409, 'Аккаунт с этой почтой уже существует.');
-        const result = await trx.prepare(
-          `INSERT INTO users (name, email, password_hash, role, approval_status, approved_at, approved_by)
-           VALUES (?, ?, ?, 'director', 'approved', NOW(), ?) RETURNING id`
-        ).run(application.name, application.email, passwordHash, adminId);
-        userId = result.lastInsertRowid;
+        userId = await createDirectorAccount(trx, application.name, application.email, passwordHash, adminId);
       }
-      await trx.prepare('INSERT INTO ratings (user_id, total_score, is_public) VALUES (?, 0, 0) ON CONFLICT (user_id) DO NOTHING').run(userId);
+      await ensureRating(trx, userId);
       await trx.prepare(
         `UPDATE registration_applications SET status = 'approved', user_id = ?, reviewed_by = ?, reviewed_at = NOW(),
          password_hash = NULL, delivery_status = ?, delivery_started_at = ? WHERE id = ?`
@@ -198,7 +290,7 @@ async function issueCredentials(adminId, applicationId, retry = false) {
       message = 'Аккаунт создан, но письмо не отправлено. Повторите отправку в заявке.';
     }
   }
-  try { await reindexDirector(account.id); } catch (_) { logger.warn('registration.search_index_failed', { userId: account.id }); }
+  await indexDirector(account.id);
   return { ok: true, status: 'approved', deliveryStatus, message };
 }
 
@@ -218,4 +310,4 @@ async function rejectApplication(adminId, id) {
   return { ok: true, status: 'rejected', message: 'Заявка отклонена. Доступ не выдан.' };
 }
 
-module.exports = { INVITATION_TOKEN_PATTERN, createLink, listLinks, revokeLink, getActiveLink, submitApplication, listApplications, issueCredentials, rejectApplication };
+module.exports = { INVITATION_TOKEN_PATTERN, createLink, listLinks, revokeLink, getActiveLink, submitApplication, confirmEmail, listApplications, issueCredentials, rejectApplication };

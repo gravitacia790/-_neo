@@ -290,8 +290,8 @@ export var API = (function () {
     getRegistrationLinks: function () {
       return request('GET', '/api/admin/registration-links');
     },
-    createRegistrationLink: function (maxRegistrations) {
-      return request('POST', '/api/admin/registration-links', { maxRegistrations: maxRegistrations });
+    createRegistrationLink: function (maxRegistrations, verifyEmail) {
+      return request('POST', '/api/admin/registration-links', { maxRegistrations: maxRegistrations, verifyEmail: verifyEmail });
     },
     revokeRegistrationLink: function (id) {
       return request('DELETE', '/api/admin/registration-links/' + id);
