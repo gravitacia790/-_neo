@@ -18,10 +18,16 @@ test('director confirms email and signs in without manual approval on a limited 
   await page.click('[data-admin-section="applications"]');
   await page.fill('#registrationLinkLimit', '1');
   await expect(page.getByRole('checkbox', { name: 'Одобрять автоматически после подтверждения почты' })).toBeChecked();
+  const creation = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/admin/registration-links' && response.request().method() === 'POST'
+  );
   await page.click('#createRegistrationLinkBtn');
-  const input = page.locator('.registration-link-input').first();
+  const created = await creation;
+  expect(created.status()).toBe(201);
+  const { link: createdLink } = await created.json();
+  const link = new URL(createdLink.path, page.url()).href;
+  const input = page.locator('.registration-link-input[value=' + JSON.stringify(link) + ']');
   await expect(input).toBeVisible();
-  const link = await input.inputValue();
   await page.click('#logoutBtn');
 
   const desktopViewport = page.viewportSize();
@@ -70,7 +76,8 @@ test('director confirms email and signs in without manual approval on a limited 
   await expect(page.getByText('Лимит исчерпан. Подтверждено регистраций: 1 из 1')).toBeVisible();
   const card = page.locator('.admin-application-card').filter({ hasText: email });
   await expect(card).toContainText('Иванов Иван Иванович');
-  await page.getByRole('button', { name: 'Закрыть ссылку', exact: true }).click();
+  await page.locator('.admin-list-card').filter({ has: input })
+    .getByRole('button', { name: 'Закрыть ссылку', exact: true }).click();
   await page.locator('[data-dialog-action="confirm"]').click();
   await expect(input).toHaveCount(0);
   await expect(card).toContainText(link);
