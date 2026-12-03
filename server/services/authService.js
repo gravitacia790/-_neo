@@ -51,29 +51,36 @@ async function notifyAdminsAboutRegistration(user) {
 async function loginUser(data) {
   const user = await db
     .prepare(
-      `SELECT id, email, name, role, password_hash, failed_login_attempts, locked_until, approval_status
+      `SELECT id, email, name, role, password_hash, locked_until, approval_status
        FROM users
        WHERE email = ?`
     )
     .get(data.email);
   if (!user) return { error: 'Неверный email или пароль', status: 401 };
 
-  if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
-    return { error: 'Аккаунт временно заблокирован после неудачных попыток входа', status: 429 };
-  }
+  const locked = { error: 'Аккаунт временно заблокирован после неудачных попыток входа', status: 429 };
+  if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) return locked;
 
   if (!verifyPassword(data.password, user.password_hash)) {
-    const failed = (user.failed_login_attempts || 0) + 1;
-    const shouldLock = failed >= MAX_FAILED_LOGIN_ATTEMPTS;
-    await db.prepare('UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?').run(
-      shouldLock ? 0 : failed,
-      shouldLock ? new Date(Date.now() + LOGIN_LOCK_MINUTES * 60000).toISOString() : null,
-      user.id
+    const now = Date.now();
+    const failure = await db.prepare(
+      `UPDATE users
+       SET failed_login_attempts = CASE WHEN failed_login_attempts + 1 >= ? THEN 0 ELSE failed_login_attempts + 1 END,
+           locked_until = CASE WHEN failed_login_attempts + 1 >= ? THEN CAST(? AS TIMESTAMPTZ) ELSE NULL END
+       WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?)
+       RETURNING locked_until`
+    ).get(
+      MAX_FAILED_LOGIN_ATTEMPTS,
+      MAX_FAILED_LOGIN_ATTEMPTS,
+      new Date(now + LOGIN_LOCK_MINUTES * 60000).toISOString(),
+      user.id,
+      new Date(now).toISOString()
     );
-    return {
-      error: shouldLock ? 'Слишком много неудачных попыток. Аккаунт временно заблокирован.' : 'Неверный email или пароль',
-      status: shouldLock ? 429 : 401,
-    };
+    if (!failure) return locked;
+    if (failure.locked_until) {
+      return { error: 'Слишком много неудачных попыток. Аккаунт временно заблокирован.', status: 429 };
+    }
+    return { error: 'Неверный email или пароль', status: 401 };
   }
 
   if (user.role !== 'admin' && user.approval_status !== 'approved') {
@@ -83,7 +90,12 @@ async function loginUser(data) {
     return { error: 'Заявка ожидает подтверждения администратора.', status: 403 };
   }
 
-  await db.prepare('UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?').run(user.id);
+  const unlocked = await db.prepare(
+    `UPDATE users SET failed_login_attempts = 0, locked_until = NULL
+     WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?)
+     RETURNING id`
+  ).get(user.id, new Date().toISOString());
+  if (!unlocked) return locked;
   const safeUser = { id: user.id, email: user.email, name: user.name, role: user.role };
   return { user: safeUser, token: signToken(safeUser) };
 }
