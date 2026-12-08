@@ -179,26 +179,55 @@ CI is configured in `.github/workflows/ci.yml`.
 
 ## 8. Deployment
 
-Render is configured through `render.yaml` as a temporary test environment. It is not the planned permanent production platform.
+The production VPS uses Ubuntu 24.04, Node.js 22, PostgreSQL, nginx and the `gravitacia.service` systemd unit. Render remains a temporary test environment.
 
-Recommended flow:
+### Automatic production deployment
 
-1. Push changes to GitHub.
-2. Create or update the Render Blueprint.
-3. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
-4. Confirm `DATABASE_URL` is connected from the managed PostgreSQL database.
-5. Deploy.
-6. Check `/health` and `/ready`.
-7. Log in with a deliberately created test/admin account. Do not enable demo seeding unless the environment is explicitly for testing.
+`.github/workflows/ci.yml` runs on pushes to `main`, PRs and manual dispatch. The `Deploy VPS` job runs only for `main`, after both Quality and Playwright E2E succeed. A production concurrency group prevents overlapping deployments. An older run is skipped if `main` has already advanced. There is no deploy from a PR or feature branch.
 
-For another platform, use:
+CI builds the frontend, packages tracked source plus the generated bundle, and transfers the archive over SSH. The server installs runtime dependencies with lifecycle scripts disabled because the frontend is already built. No GitHub token or private repository key is installed on the VPS.
+
+The receiver creates a separate directory in `/srv/gravitacia/releases`, links the existing environment and uploads, saves a PostgreSQL dump and an upload archive under `/srv/gravitacia/backups`, stops the service, runs migrations, switches `current` and starts the service. It waits for `/ready`. If activation or readiness fails, it restores the previous code and restarts the service. Schema changes are **not** automatically reversed; migrations must remain compatible with the previous application version. A migration that fails after some earlier migrations committed may require operator intervention. Failed and previous releases and backups are retained for diagnosis; monitor disk space and rotate them deliberately.
+
+Deployment preserves existing account data and authentication secrets. There is a short service interruption during migrations and restart; connected clients may need to reconnect.
+
+### One-time server setup
+
+Required layout:
+
+- `/srv/gravitacia/current` points to a release under `/srv/gravitacia/releases`;
+- `/srv/gravitacia/shared/uploads` holds persistent user uploads;
+- `/etc/gravitacia/app.env` is readable by the `gravitacia` account;
+- `gravitacia.service` runs as `gravitacia`, with `WorkingDirectory=/srv/gravitacia/current` and the existing environment file;
+- `/usr/bin/node` is Node.js 22; npm, pg_dump, curl, flock and sudo are installed;
+- readiness is reachable locally at `http://127.0.0.1:3000/ready`.
+
+Generate a dedicated Ed25519 deployment key outside Git. Keep its private half only in GitHub Secrets. On the server, from a checked copy of the repository, run:
 
 ```bash
-npm ci --omit=dev
-npm start
+sudo bash scripts/deploy/install.sh /path/to/deploy_ed25519.pub
 ```
 
-Make sure migrations run successfully before accepting traffic.
+The installer checks the existing service and paths, installs root-owned receiver scripts and creates the locked `gravitacia-deploy` account. Its SSH public key has a forced command and disables forwarding and interactive sessions. sudo permits only the receiver as `gravitacia`; the application account can stop, start or restart only `gravitacia.service`. The application account needs write access to the release directories and `current` symlink. A legacy `current` directory is moved into `releases` with a brief service restart.
+
+Add repository Actions secrets (or secrets in the `production` environment):
+
+| Secret | Value |
+| --- | --- |
+| `VPS_HOST` | VPS IP or hostname |
+| `VPS_USER` | `gravitacia-deploy` |
+| `VPS_SSH_KEY` | Dedicated deployment private key, with no passphrase |
+| `VPS_KNOWN_HOSTS` | Verified SSH host-key entry for that host |
+
+Verify the host key through an authenticated server connection or the provider console. Do not trust an unauthenticated key scan by itself. Never put private keys, the application environment or database dumps into the repository.
+
+### Verification and recovery
+
+Push/merge to `main`, or choose **Actions → CI → Run workflow → main**. All tests run before deployment. Check the `Deploy VPS` job, the release's `.release-sha`, `systemctl status gravitacia.service`, `/health`, `/ready`, login and profile images.
+
+If a bad application passes readiness but needs rollback, choose a known-good release under `/srv/gravitacia/releases` and, as an operator, stop the service, switch `current` and restart it. Confirm schema compatibility before doing so. For incompatible schema changes, restore the paired database backup only as a deliberate recovery action: restoring it discards writes made since the backup. Never restore a dump automatically during a code rollback.
+
+To revoke deployment access, remove the dedicated public key from `/home/gravitacia-deploy/.ssh/authorized_keys` and remove or replace `VPS_SSH_KEY`. Rotating the key requires updating both ends. To pause automatic deploys, disable the `deploy` job in CI before merging other changes.
 
 ## 9. Data And Uploads
 
