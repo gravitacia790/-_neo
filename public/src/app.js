@@ -1,7 +1,7 @@
 import { API } from './api.js';
 import { logout, showLoginModal } from './auth.js';
 import { bindDirectorSearch } from './directors-actions.js';
-import { bindDirectorSegments, bindFavoritesSort, resetDirectorsEntryState } from './directors.js';
+import { bindDirectorSegments, bindDirectorsSort, resetDirectorsEntryState } from './directors.js';
 import { bindCreateEvent } from './events-actions.js';
 import { NOTIF } from './notifications.js';
 import { loadUserDataIntoForms } from './profile-loader.js';
@@ -306,7 +306,7 @@ export function initApp() {
   bindCreateEvent();
   bindDirectorSearch();
   bindDirectorSegments();
-  bindFavoritesSort();
+  bindDirectorsSort();
   loadCommunityStats();
   bindShellScrollEffects();
   bindViewportKeyboardAdaptation();

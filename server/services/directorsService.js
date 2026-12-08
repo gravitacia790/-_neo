@@ -215,6 +215,10 @@ async function loadPhoneRequestMeta(viewerId, directorIds) {
   return statusMap;
 }
 
+function directorOrderBy(sort) {
+  return sort === 'recent' ? 'u.created_at DESC, u.id DESC' : 'u.name ASC, u.id ASC';
+}
+
 async function listDirectors(viewer, query) {
   const page = Math.max(parseInt(query.page, 10) || 1, 1);
   const limit = Math.min(Math.max(parseInt(query.limit, 10) || 20, 1), 100);
@@ -223,7 +227,7 @@ async function listDirectors(viewer, query) {
   const search = buildSearchClause(q);
   const totalStmt = db.prepare('SELECT COUNT(*) AS total ' + BASE_FROM_SQL + search.sql);
   const totalRow = await totalStmt.get.apply(totalStmt, search.params);
-  const listStmt = db.prepare(SELECT_SQL + search.sql + ' ORDER BY u.name LIMIT ? OFFSET ?');
+  const listStmt = db.prepare(SELECT_SQL + search.sql + ' ORDER BY ' + directorOrderBy(query.sort) + ' LIMIT ? OFFSET ?');
   const rows = await listStmt.all.apply(listStmt, search.params.concat([limit, offset]));
   const ids = rows.map((r) => r.id);
   const { favoriteMap, favoriteMeta } = await loadFavoriteMeta(
@@ -252,8 +256,10 @@ async function listDirectors(viewer, query) {
   };
 }
 
-async function listMentors(viewer) {
-  const rows = await db.prepare(SELECT_SQL + ' AND p.is_mentor = 1 ORDER BY u.name').all();
+async function listMentors(viewer, query = {}) {
+  const search = buildSearchClause((query.q || '').toString().trim().slice(0, 200));
+  const listStmt = db.prepare(SELECT_SQL + ' AND p.is_mentor = 1' + search.sql + ' ORDER BY ' + directorOrderBy(query.sort));
+  const rows = await listStmt.all(...search.params);
   const ids = rows.map((r) => r.id);
   const { favoriteMap, favoriteMeta } = await loadFavoriteMeta(
     viewer && viewer.id ? viewer.id : null,
@@ -281,7 +287,7 @@ async function listMentors(viewer) {
 
 async function listFavorites(viewer, query) {
   var sort = (query && query.sort) || 'recent';
-  var orderBy = sort === 'name' ? 'u.name ASC' : 'f.created_at DESC, u.name ASC';
+  var orderBy = sort === 'name' ? 'u.name ASC, u.id ASC' : 'f.created_at DESC, u.name ASC, u.id ASC';
   const rows = await db
     .prepare(
       `SELECT u.id, u.email, u.name, u.phone, u.phone_public, u.role,

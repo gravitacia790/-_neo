@@ -8,8 +8,10 @@ import { renderAiAssistant } from './ai-assistant.js';
 import { syncDirectorsScrollButton } from './directors-scroll.js';
 export var DIRECTOR_SEGMENT_KEY = 'directors.segment';
 export var DIRECTOR_FAVORITES_SORT_KEY = 'directors.favorites.sort';
+export var DIRECTOR_SORT_KEY = 'directors.sort';
 export var directorsState = APPSTATE.getDirectors();
 var aiSearchRequestId = 0;
+var directorsRequestId = 0;
 
 export function normalizeDirectorSegment(segment) {
   if (segment === 'all' || segment === 'mentors' || segment === 'favorites' || segment === 'ai') return segment;
@@ -59,6 +61,7 @@ export function renderDirectors(append) {
   if (directorsState.segment === 'mentors') return renderMentors();
   if (directorsState.segment === 'favorites') return renderFavoriteDirectors();
   if (directorsState.segment === 'ai') return renderAiDirectors();
+  var requestId = ++directorsRequestId;
   setAiPageMode(false);
   if (!append) {
     APPSTATE.resetDirectorsPagination();
@@ -70,9 +73,10 @@ export function renderDirectors(append) {
   if (!append) renderDirectorsState(container, 'loading');
 
   retryPromise(function () {
-    return API.getDirectors(directorsState.searchTerm, directorsState.page, 20);
+    return API.getDirectors(directorsState.searchTerm, directorsState.page, 20, directorsState.sort);
   }, { attempts: 2, delayMs: 350, shouldRetry: isRetriableApiError })
     .then(function (resp) {
+      if (requestId !== directorsRequestId) return;
       APPSTATE.setDirectorsPage(directorsState.page, resp.pagination.totalPages);
       if (!append) APPSTATE.setDirectorsCache([]);
       APPSTATE.appendDirectorsCache(resp.directors);
@@ -81,8 +85,7 @@ export function renderDirectors(append) {
         renderDirectorsState(container, 'empty', directorsState.searchTerm ? 'По вашему запросу ничего не найдено' : 'Пока нет участников сообщества');
         return;
       }
-      var html = append ? container.getAttribute('data-html') || '' : '';
-      resp.directors.forEach(function (d) { html += renderDirectorCard(d); });
+      var html = getDirectorsCache().map(function (d) { return renderDirectorCard(d); }).join('');
       if (directorsState.page < directorsState.totalPages) {
         html += '<button class="save-btn load-more-btn" id="loadMoreBtn" style="width:100%; margin-top:16px;">Показать ещё (' + (directorsState.totalPages - directorsState.page) + ' стр.)</button>';
       }
@@ -91,6 +94,7 @@ export function renderDirectors(append) {
       bindDirectorActions(container);
     })
     .catch(function (err) {
+      if (requestId !== directorsRequestId) return;
       renderDirectorsState(container, 'error', getUiErrorMessage(err, 'Не удалось загрузить директоров.'));
       var retryBtn = container.querySelector('[data-action="retry-directors"]');
       if (retryBtn) {
@@ -102,6 +106,8 @@ export function renderDirectors(append) {
 }
 
 export function renderFavoriteDirectors() {
+  var requestId = ++directorsRequestId;
+  directorsState = APPSTATE.getDirectors();
   setAiPageMode(false);
   var container = document.getElementById('directorsList');
   if (!container) return;
@@ -111,6 +117,7 @@ export function renderFavoriteDirectors() {
     return API.getFavoriteDirectors(directorsState.favoritesSort);
   }, { attempts: 2, delayMs: 350, shouldRetry: isRetriableApiError })
     .then(function (resp) {
+      if (requestId !== directorsRequestId) return;
       var filteredDirectors = resp.favorites || [];
       if (directorsState.searchTerm) {
         var q = directorsState.searchTerm.toLowerCase();
@@ -142,6 +149,7 @@ export function renderFavoriteDirectors() {
       bindDirectorActions(container);
     })
     .catch(function (err) {
+      if (requestId !== directorsRequestId) return;
       renderDirectorsState(container, 'error', getUiErrorMessage(err, 'Не удалось загрузить избранное.'));
       var retryBtn = container.querySelector('[data-action="retry-directors"]');
       if (retryBtn) retryBtn.addEventListener('click', renderFavoriteDirectors);
@@ -149,15 +157,18 @@ export function renderFavoriteDirectors() {
 }
 
 export function renderMentors() {
+  var requestId = ++directorsRequestId;
+  directorsState = APPSTATE.getDirectors();
   setAiPageMode(false);
   var container = document.getElementById('directorsList');
   if (!container) return;
   updateDirectorsHint();
   renderDirectorsState(container, 'loading');
   retryPromise(function () {
-    return API.getMentors();
+    return API.getMentors(directorsState.searchTerm, directorsState.sort);
   }, { attempts: 2, delayMs: 350, shouldRetry: isRetriableApiError })
     .then(function (resp) {
+      if (requestId !== directorsRequestId) return;
       var mentors = resp.mentors || [];
       APPSTATE.setDirectorsCache(mentors);
       if (!mentors.length) {
@@ -169,6 +180,7 @@ export function renderMentors() {
       bindDirectorActions(container);
     })
     .catch(function (err) {
+      if (requestId !== directorsRequestId) return;
       renderDirectorsState(container, 'error', getUiErrorMessage(err, 'Не удалось загрузить наставников.'));
       var retryBtn = container.querySelector('[data-action="retry-mentors"]');
       if (retryBtn) retryBtn.addEventListener('click', renderMentors);
@@ -176,6 +188,7 @@ export function renderMentors() {
 }
 
 export function renderAiDirectors() {
+  directorsRequestId += 1;
   setAiPageMode(true);
   var container = document.getElementById('directorsList');
   if (!container) return;
@@ -310,11 +323,13 @@ export function bindDirectorSegments() {
 export function updateDirectorsHint() {
   var hint = document.getElementById('directorsHint');
   var input = document.getElementById('directorSearchInput');
-  var toolbar = document.getElementById('favoritesToolbar');
+  var toolbar = document.getElementById('directorsSortToolbar');
+  var sortSelect = document.getElementById('directorsSortSelect');
   var searchContainer = document.getElementById('directorSearchContainer');
   if (!hint) return;
   directorsState = APPSTATE.getDirectors();
-  if (toolbar) toolbar.hidden = directorsState.segment !== 'favorites';
+  if (toolbar) toolbar.hidden = directorsState.segment === 'ai';
+  if (sortSelect) sortSelect.value = directorsState.segment === 'favorites' ? directorsState.favoritesSort : directorsState.sort;
   if (searchContainer) searchContainer.hidden = directorsState.segment === 'ai';
   if (directorsState.segment === 'ai') {
     hint.textContent = 'AI: опишите задачу, и система подберёт директоров с похожим реализованным опытом.';
@@ -335,30 +350,35 @@ export function updateDirectorsHint() {
   if (input) input.placeholder = 'Поиск по имени, школе...';
 }
 
-export function bindFavoritesSort() {
-  var select = document.getElementById('favoritesSortSelect');
+export function bindDirectorsSort() {
+  var select = document.getElementById('directorsSortSelect');
   if (!select) return;
   try {
     APPSTATE.setDirectorsFavoritesSort(localStorage.getItem(DIRECTOR_FAVORITES_SORT_KEY) || 'recent');
+    APPSTATE.setDirectorsSort(localStorage.getItem(DIRECTOR_SORT_KEY) || 'name');
   } catch (_) {
     APPSTATE.setDirectorsFavoritesSort('recent');
+    APPSTATE.setDirectorsSort('name');
   }
   directorsState = APPSTATE.getDirectors();
   if (directorsState.favoritesSort !== 'name' && directorsState.favoritesSort !== 'recent') {
     APPSTATE.setDirectorsFavoritesSort('recent');
     directorsState = APPSTATE.getDirectors();
   }
-  select.value = directorsState.favoritesSort;
+  updateDirectorsHint();
   if (select.dataset.bound === 'true') return;
   select.dataset.bound = 'true';
   select.addEventListener('change', function () {
-    APPSTATE.setDirectorsFavoritesSort(select.value === 'name' ? 'name' : 'recent');
     directorsState = APPSTATE.getDirectors();
+    var isFavorites = directorsState.segment === 'favorites';
+    var sort = select.value === 'recent' ? 'recent' : 'name';
+    if (isFavorites) APPSTATE.setDirectorsFavoritesSort(sort);
+    else APPSTATE.setDirectorsSort(sort);
     try {
-      localStorage.setItem(DIRECTOR_FAVORITES_SORT_KEY, directorsState.favoritesSort);
+      localStorage.setItem(isFavorites ? DIRECTOR_FAVORITES_SORT_KEY : DIRECTOR_SORT_KEY, sort);
     } catch (_) {
       // ignore storage errors
     }
-    if (directorsState.segment === 'favorites') renderFavoriteDirectors();
+    if (directorsState.segment !== 'ai') renderDirectors(false);
   });
 }

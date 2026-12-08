@@ -19,7 +19,7 @@ router.get(
   '/mentors',
   authRequired,
   safe('directors')(async (req, res) => {
-    res.json(await directorsService.listMentors(req.user));
+    res.json(await directorsService.listMentors(req.user, req.query));
   })
 );
 

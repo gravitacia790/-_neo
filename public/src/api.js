@@ -125,16 +125,20 @@ export var API = (function () {
       return request('POST', '/api/profile/photo', fd, true);
     },
 
-    getDirectors: function (q, page, limit) {
+    getDirectors: function (q, page, limit, sort) {
       var params = [];
       if (q) params.push('q=' + encodeURIComponent(q));
       if (page) params.push('page=' + page);
       if (limit) params.push('limit=' + limit);
+      if (sort) params.push('sort=' + encodeURIComponent(sort));
       var qs = params.length ? '?' + params.join('&') : '';
       return request('GET', '/api/directors' + qs);
     },
-    getMentors: function () {
-      return request('GET', '/api/directors/mentors');
+    getMentors: function (q, sort) {
+      var params = [];
+      if (q) params.push('q=' + encodeURIComponent(q));
+      if (sort) params.push('sort=' + encodeURIComponent(sort));
+      return request('GET', '/api/directors/mentors' + (params.length ? '?' + params.join('&') : ''));
     },
     getFavoriteDirectors: function (sort) {
       var qs = sort ? ('?sort=' + encodeURIComponent(sort)) : '';

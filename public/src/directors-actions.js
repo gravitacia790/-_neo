@@ -113,6 +113,7 @@ export function bindDirectorActions(container) {
   var loadMore = document.getElementById('loadMoreBtn');
   if (loadMore) {
     loadMore.addEventListener('click', function () {
+      loadMore.disabled = true;
       APPSTATE.incrementDirectorsPage();
       renderDirectors(true);
     });
