@@ -76,7 +76,7 @@ tar -czf "$backup_dir/uploads.tar.gz" -C "$base/shared" uploads
 
 stopped=true
 sudo -n /usr/bin/systemctl stop gravitacia.service
-npm run db:migrate
+node --env-file="$env_file" server/migrate.js up
 ln -s "$release" "$base/.current-next-$$"
 mv -Tf "$base/.current-next-$$" "$current"
 activated=true

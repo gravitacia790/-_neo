@@ -210,6 +210,8 @@ sudo bash scripts/deploy/install.sh /path/to/deploy_ed25519.pub
 
 The installer checks the existing service and paths, installs root-owned receiver scripts and creates the locked `gravitacia-deploy` account. Its SSH public key has a forced command and disables forwarding and interactive sessions. sudo permits only the receiver as `gravitacia`; the application account can stop, start or restart only `gravitacia.service`. The application account needs write access to the release directories and `current` symlink. A legacy `current` directory is moved into `releases` with a brief service restart.
 
+The receiver invokes migrations with Node's `--env-file=/etc/gravitacia/app.env`; the standalone migration entry point does not load dotenv itself. Changes to the root-owned receiver or SSH entry script require an operator to rerun the installer from the reviewed source; normal application deployments cannot replace these privileged configuration files.
+
 Add repository Actions secrets (or secrets in the `production` environment):
 
 | Secret | Value |

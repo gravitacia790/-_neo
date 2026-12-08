@@ -32,8 +32,8 @@ describe.skipIf(process.platform !== 'linux')('VPS deployment receiver', () => {
       .replace('env_file=/etc/gravitacia/app.env', `env_file=${envFile}`)
       .replace('export PATH=/usr/bin:/bin', `export PATH=${mocks}:/usr/bin:/bin`));
     const commands = {
-      node: 'if [[ $1 == -p ]]; then echo 22; else touch "$2"; fi',
-      npm: '[[ ${FAIL_MIGRATION:-0} != 1 || $* != "run db:migrate" ]]',
+      node: 'if [[ $1 == -p ]]; then echo 22; elif [[ $1 == --env-file=* && $2 == server/migrate.js && $3 == up ]]; then printf "%s\\n" "$*" >> "$MOCK_BASE/migrations.log"; [[ ${FAIL_MIGRATION:-0} != 1 ]]; else touch "$2"; fi',
+      npm: '[[ $* == "ci --omit=dev --ignore-scripts --no-audit --no-fund" ]]',
       sudo: 'printf "%s\\n" "$*" >> "$MOCK_BASE/service.log"',
       curl: '[[ ${FAIL_READY:-0} != 1 || ! -f "$MOCK_BASE/current/.release-sha" ]]',
       sleep: 'exit 0',
@@ -69,6 +69,7 @@ describe.skipIf(process.platform !== 'linux')('VPS deployment receiver', () => {
     expect(fs.readlinkSync(path.join(fixture.base, 'current/public/uploads'))).toBe(path.join(fixture.base, 'shared/uploads'));
     const backup = fs.readdirSync(path.join(fixture.base, 'backups'))[0];
     expect(fs.existsSync(path.join(fixture.base, 'backups', backup, 'database.dump'))).toBe(true);
+    expect(fs.readFileSync(path.join(fixture.base, 'migrations.log'), 'utf8')).toContain('--env-file=');
   });
 
   it('keeps the previous release and restarts it when migrations fail', () => {
