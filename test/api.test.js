@@ -1,10 +1,14 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import http from 'http';
+import { createRequire } from 'node:module';
 import { WebSocket } from 'ws';
 
 process.env.PORT = '0';
 process.env.JWT_SECRET = 'test-jwt-secret-at-least-32-characters-long';
 process.env.NODE_ENV = 'test';
+process.env.AI_PROVIDER = 'openai';
+process.env.YANDEX_API_KEY = '';
+process.env.YANDEX_FOLDER_ID = '';
 process.env.ADMIN_EMAIL = 'admin@test.ru';
 process.env.ADMIN_PASSWORD = 'admin123';
 process.env.VAPID_SUBJECT = '';
@@ -20,6 +24,23 @@ const { signToken } = await import('../server/auth.js');
 const { default: supertest } = await import('supertest');
 const { createApp } = await import('../server.js');
 const app = createApp();
+const notifier = createRequire(import.meta.url)('../server/services/notifier.js');
+const issuedPasswords = new Map();
+const mailConfigured = vi.spyOn(notifier, 'emailConfigured').mockReturnValue(true);
+const sendCredentials = vi.spyOn(notifier, 'sendAccountCredentials').mockImplementation(async (user, password) => {
+  issuedPasswords.set(user.email, password);
+  return { sent: true };
+});
+const registrationCodes = new Map();
+const sendRegistrationCode = vi.spyOn(notifier, 'sendRegistrationCode').mockImplementation(async (email, code) => {
+  registrationCodes.set(email, code);
+  return { sent: true };
+});
+let invitationToken;
+let adminToken;
+const chosenPassword = 'DirectorPass2026';
+const registrationPasswords = { password: chosenPassword, passwordConfirmation: chosenPassword };
+
 
 function parseCsrfFromSetCookie(setCookie) {
   if (!setCookie) return null;
@@ -46,6 +67,12 @@ if (!csrfToken) {
   csrfToken = parseCsrfFromSetCookie(second.headers['set-cookie']);
 }
 expect(csrfToken).toBeTruthy();
+
+  const admin = await db.prepare("SELECT id, email, role FROM users WHERE role = 'admin'").get();
+  adminToken = signToken(admin);
+  const invitation = await apiPost('/api/admin/registration-links').set('Authorization', `Bearer ${adminToken}`).send({});
+  expect(invitation.status).toBe(201);
+  invitationToken = invitation.body.link.path.split('/').pop();
 
   httpServer = http.createServer(app);
   const { init: initWs } = await import('../server/ws.js');
@@ -118,13 +145,14 @@ describe('Auth', () => {
     const res = await apiPost('/api/auth/register').send({
       name: 'Тестовый Директор',
       email: 'test@school.ru',
-      password: 'test123456',
-      phone: '+7 (999) 999-99-99',
+      inviteToken: invitationToken,
+      ...registrationPasswords,
     });
     expect(res.status).toBe(202);
     expect(res.body.token).toBeUndefined();
     expect(res.body.pendingApproval).toBe(true);
-    expect(res.body.user.name).toBe('Тестовый Директор');
+    expect(res.body.user).toBeUndefined();
+    expect(await db.prepare('SELECT id FROM users WHERE email = ?').get('test@school.ru')).toBeNull();
 
     const admin = await db.prepare("SELECT id FROM users WHERE role = 'admin'").get();
     const adminNotification = await db
@@ -141,7 +169,8 @@ describe('Auth', () => {
     const res = await apiPost('/api/auth/register').send({
       name: 'Дубликат',
       email: 'test@school.ru',
-      password: 'test123456',
+      inviteToken: invitationToken,
+      ...registrationPasswords,
     });
     expect(res.status).toBe(409);
   });
@@ -151,8 +180,8 @@ describe('Auth', () => {
       email: 'test@school.ru',
       password: 'test123456',
     });
-    expect(res.status).toBe(403);
-    expect(res.body.error).toContain('ожидает подтверждения');
+    expect(res.status).toBe(401);
+    expect(await db.prepare('SELECT id FROM users WHERE email = ?').get('test@school.ru')).toBeNull();
   });
 
   it('PUT /api/admin/applications/:id — админ подтверждает заявку', async () => {
@@ -172,25 +201,23 @@ describe('Auth', () => {
       .send({ status: 'approved' });
     expect(approve.status).toBe(200);
     expect(approve.body.status).toBe('approved');
-    const decisionNotification = await db
-      .prepare(
-        `SELECT COUNT(*) AS c
-         FROM notifications
-         WHERE user_id = ? AND type = 'registration_decision' AND title = ?`
-      )
-      .get(application.id, 'Регистрация подтверждена');
-    expect(Number(decisionNotification.c)).toBe(1);
+    expect(approve.body.deliveryStatus).toBe('sent');
+    expect(approve.body.password).toBeUndefined();
+    expect(issuedPasswords.get('test@school.ru')).toBeNull();
+    const createdUser = await db.prepare('SELECT password_hash FROM users WHERE email = ?').get('test@school.ru');
+    expect(createdUser.password_hash).not.toBe(chosenPassword);
+    expect((await db.prepare('SELECT password_hash FROM registration_applications WHERE id = ?').get(application.id)).password_hash).toBeNull();
 
     const repeat = await apiPut('/api/admin/applications/' + application.id)
       .set('Authorization', `Bearer ${adminLogin.body.token}`)
       .send({ status: 'rejected' });
-    expect(repeat.status).toBe(404);
+    expect(repeat.status).toBe(409);
   });
 
   it('POST /api/auth/login — успешный вход после подтверждения', async () => {
     const res = await apiPost('/api/auth/login').send({
       email: 'test@school.ru',
-      password: 'test123456',
+      password: chosenPassword,
     });
     expect(res.status).toBe(200);
     expect(res.body.token).toBeTruthy();
@@ -202,7 +229,8 @@ describe('Auth', () => {
     const registration = await apiPost('/api/auth/register').send({
       name: 'Отклонённый Директор',
       email,
-      password: 'test123456',
+      inviteToken: invitationToken,
+      ...registrationPasswords,
     });
     expect(registration.status).toBe(202);
 
@@ -219,18 +247,10 @@ describe('Auth', () => {
       .set('Authorization', `Bearer ${adminLogin.body.token}`)
       .send({ status: 'rejected' });
     expect(rejection.status).toBe(200);
-    const decisionNotification = await db
-      .prepare(
-        `SELECT COUNT(*) AS c
-         FROM notifications
-         WHERE user_id = ? AND type = 'registration_decision' AND title = ?`
-      )
-      .get(application.id, 'Заявка отклонена');
-    expect(Number(decisionNotification.c)).toBe(1);
+    expect(await db.prepare('SELECT id FROM users WHERE email = ?').get(email)).toBeNull();
 
     const login = await apiPost('/api/auth/login').send({ email, password: 'test123456' });
-    expect(login.status).toBe(403);
-    expect(login.body.error).toContain('отклонена');
+    expect(login.status).toBe(401);
   });
 
   it('POST /api/auth/login — неверный пароль', async () => {
@@ -243,14 +263,9 @@ describe('Auth', () => {
 
   it('POST /api/auth/login — временная блокировка после 5 неудачных попыток', async () => {
     const email = 'lock@school.ru';
-    await apiPost('/api/auth/register').send({
-      name: 'Lock User',
-      email,
-      password: 'test123456',
-    });
-    await db
-      .prepare("UPDATE users SET approval_status = 'approved', approved_at = NOW() WHERE email = ?")
-      .run(email);
+    const { hashPassword } = await import('../server/auth.js');
+    await db.prepare("INSERT INTO users (name, email, password_hash, role, approval_status) VALUES (?, ?, ?, 'director', 'approved')")
+      .run('Lock User', email, hashPassword('test123456'));
     for (let i = 0; i < 4; i++) {
       const res = await apiPost('/api/auth/login').send({ email, password: 'wrong' });
       expect(res.status).toBe(401);
@@ -260,6 +275,7 @@ describe('Auth', () => {
   });
 
   it('POST /api/auth/forgot-password + reset-password — сбрасывает пароль по коду', async () => {
+    mailConfigured.mockReturnValueOnce(false);
     const forgot = await apiPost('/api/auth/forgot-password').send({ email: 'test@school.ru' });
     expect(forgot.status).toBe(200);
     expect(forgot.body.code).toMatch(/^\d{6}$/);
@@ -294,6 +310,19 @@ describe('Auth', () => {
     expect(res.body.code).toBeUndefined();
   });
 
+  it('sends the recovery code to the account email without returning it when SMTP is enabled', async () => {
+    const { createResetCode } = await import('../server/services/authService.js');
+    const sendResetCode = vi.spyOn(notifier, 'sendPasswordResetCode').mockResolvedValue(true);
+    try {
+      const response = await createResetCode('test@school.ru');
+      expect(response.ok).toBe(true);
+      expect(response.code).toBeUndefined();
+      expect(sendResetCode).toHaveBeenCalledWith({ email: 'test@school.ru', maxUserId: null }, expect.stringMatching(/^\d{6}$/), 10);
+    } finally {
+      sendResetCode.mockRestore();
+    }
+  });
+
   it('GET /api/auth/me — возвращает пользователя', async () => {
     const res = await apiGet('/api/auth/me').set('Authorization', `Bearer ${token}`);
     expect(res.status).toBe(200);
@@ -306,6 +335,202 @@ describe('Auth', () => {
   });
 });
 
+describe('Invitation registration', () => {
+  it('blocks the old public registration payload and unknown invitations', async () => {
+    const old = await apiPost('/api/auth/register').send({ name: 'Old signup', email: 'old@school.ru', password: 'password123' });
+    expect(old.status).toBe(400);
+    const invalid = await apiPost('/api/auth/register').send({ name: 'Unknown invite', email: 'unknown@school.ru', inviteToken: 'a'.repeat(64), ...registrationPasswords });
+    expect(invalid.status).toBe(404);
+    expect(await db.prepare('SELECT id FROM users WHERE email = ?').get('old@school.ru')).toBeNull();
+  });
+
+  it('allows only administrators to manage links and provision accounts', async () => {
+    const denied = await apiPost('/api/admin/registration-links').set('Authorization', `Bearer ${token}`).send({});
+    expect(denied.status).toBe(403);
+    const applications = await apiGet('/api/admin/applications').set('Authorization', `Bearer ${token}`);
+    expect(applications.status).toBe(403);
+    const approve = await apiPut('/api/admin/applications/1').set('Authorization', `Bearer ${token}`).send({ status: 'approved' });
+    expect(approve.status).toBe(403);
+  });
+
+  it('enforces the configured limit on successful submissions, including concurrent requests', async () => {
+    const createLink = (maxRegistrations) => apiPost('/api/admin/registration-links')
+      .set('Authorization', `Bearer ${adminToken}`).send({ maxRegistrations });
+    for (const invalid of [0, -1, 1.5, '2']) {
+      expect((await createLink(invalid)).status).toBe(400);
+    }
+    const created = await createLink(2);
+    expect(created.status).toBe(201);
+    const link = created.body.link;
+    expect(link).toMatchObject({ maxRegistrations: 2, registrationCount: 0 });
+    const inviteToken = link.path.split('/').pop();
+    const submit = (email, passwords = registrationPasswords) => apiPost('/api/auth/register')
+      .send({ name: 'Limited invitation', email, inviteToken, ...passwords });
+
+    const weak = await submit('quota-weak@school.ru', { password: 'abcdefgh1', passwordConfirmation: 'abcdefgh1' });
+    expect(weak.status).toBe(400);
+    const mismatch = await submit('quota-mismatch@school.ru', { password: chosenPassword, passwordConfirmation: 'DifferentPass123' });
+    expect(mismatch.body.error).toBe('Пароли не совпадают.');
+    expect((await submit('test@school.ru')).status).toBe(409);
+    expect((await apiGet('/api/auth/invitations/' + inviteToken)).status).toBe(200);
+
+    const submissions = await Promise.all([1, 2, 3].map((index) => submit(`quota-${index}@school.ru`)));
+    expect(submissions.map((result) => result.status).sort()).toEqual([202, 202, 410]);
+    expect((await apiGet('/api/auth/invitations/' + inviteToken)).status).toBe(410);
+    const links = await apiGet('/api/admin/registration-links').set('Authorization', `Bearer ${adminToken}`);
+    expect(links.body.links.find((item) => item.id === link.id)).toMatchObject({ maxRegistrations: 2, registrationCount: 2 });
+  });
+
+  it('accepts several directors on one link and normalizes email without creating users', async () => {
+    for (const [index, email] of [' FIRST@school.ru ', 'second@school.ru'].entries()) {
+      const result = await apiPost('/api/auth/register').send({ name: 'Director ' + index, email, inviteToken: invitationToken, ...registrationPasswords });
+      expect(result.status).toBe(202);
+    }
+    const record = await db.prepare('SELECT name, link_id FROM registration_applications WHERE email = ?').get('first@school.ru');
+    expect(record).toBeTruthy();
+    expect(record.link_id).toBeTruthy();
+    expect(await db.prepare('SELECT id FROM users WHERE email = ?').get('first@school.ru')).toBeNull();
+  });
+
+  it('accepts previously generated 64-character invitations', async () => {
+    const inviteToken = '0123456789abcdef'.repeat(4);
+    await db.prepare('INSERT INTO registration_links (token) VALUES (?)').run(inviteToken);
+    expect((await apiGet('/api/auth/invitations/' + inviteToken)).status).toBe(200);
+    const response = await apiPost('/api/auth/register').send({ name: 'Legacy invite', email: 'legacy-invite@school.ru', inviteToken, ...registrationPasswords });
+    expect(response.status).toBe(202);
+  });
+
+  it('revoking a link blocks new submissions and keeps existing applications', async () => {
+    const create = await apiPost('/api/admin/registration-links').set('Authorization', `Bearer ${adminToken}`).send({});
+    const link = create.body.link;
+    const inviteToken = link.path.split('/').pop();
+    expect(inviteToken).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    expect((await apiGet('/api/auth/invitations/' + inviteToken)).status).toBe(200);
+    expect((await apiPost('/api/auth/register').send({ name: 'Before closure', email: 'before@school.ru', inviteToken, ...registrationPasswords })).status).toBe(202);
+    expect((await apiDelete('/api/admin/registration-links/' + link.id).set('Authorization', `Bearer ${adminToken}`)).status).toBe(200);
+    expect((await apiGet('/api/auth/invitations/' + inviteToken)).status).toBe(404);
+    expect((await apiPost('/api/auth/register').send({ name: 'After closure', email: 'after@school.ru', inviteToken, ...registrationPasswords })).status).toBe(404);
+    expect(await db.prepare('SELECT id FROM registration_applications WHERE email = ?').get('before@school.ru')).toBeTruthy();
+  });
+
+  it('creates an account with the chosen password even if SMTP is not configured', async () => {
+    const application = await db.prepare('SELECT id FROM registration_applications WHERE email = ?').get('first@school.ru');
+    mailConfigured.mockReturnValueOnce(false);
+    const result = await apiPut('/api/admin/applications/' + application.id).set('Authorization', `Bearer ${adminToken}`).send({ status: 'approved' });
+    expect(result.status).toBe(200);
+    expect(result.body.deliveryStatus).toBe('not_sent');
+    const login = await apiPost('/api/auth/login').send({ email: 'first@school.ru', password: chosenPassword });
+    expect(login.status).toBe(200);
+  });
+
+  it('retries approval mail without resetting the chosen password or duplicating accounts', async () => {
+    const application = await db.prepare('SELECT id FROM registration_applications WHERE email = ?').get('second@school.ru');
+    sendCredentials.mockRejectedValueOnce(new Error('SMTP failed'));
+    const approved = await apiPut('/api/admin/applications/' + application.id).set('Authorization', `Bearer ${adminToken}`).send({ status: 'approved' });
+    expect(approved.status).toBe(200);
+    expect(approved.body.deliveryStatus).toBe('failed');
+    const retry = await apiPost('/api/admin/applications/' + application.id + '/resend-credentials').set('Authorization', `Bearer ${adminToken}`).send({});
+    expect(retry.status).toBe(200);
+    expect(retry.body.deliveryStatus).toBe('sent');
+    expect(issuedPasswords.get('second@school.ru')).toBeNull();
+    expect(Number((await db.prepare('SELECT COUNT(*) AS c FROM users WHERE email = ?').get('second@school.ru')).c)).toBe(1);
+    const login = await apiPost('/api/auth/login').send({ email: 'second@school.ru', password: chosenPassword });
+    expect(login.status).toBe(200);
+    const duplicate = await apiPost('/api/admin/applications/' + application.id + '/resend-credentials').set('Authorization', `Bearer ${adminToken}`).send({});
+    expect(duplicate.status).toBe(409);
+    expect(JSON.stringify(retry.body)).not.toContain(chosenPassword);
+  });
+
+  it('recovers an interrupted delivery after its lease and keeps an in-progress delivery exclusive', async () => {
+    const email = 'delivery-lease@school.ru';
+    const registration = await apiPost('/api/auth/register').send({ name: 'Delivery lease', email, inviteToken: invitationToken, ...registrationPasswords });
+    expect(registration.status).toBe(202);
+    const application = await db.prepare('SELECT id FROM registration_applications WHERE email = ?').get(email);
+    sendCredentials.mockResolvedValueOnce({ sent: false });
+    const approval = await apiPut('/api/admin/applications/' + application.id).set('Authorization', `Bearer ${adminToken}`).send({ status: 'approved' });
+    expect(approval.body.deliveryStatus).toBe('failed');
+    await db.prepare("UPDATE registration_applications SET delivery_status = 'sending', delivery_started_at = NOW() WHERE id = ?").run(application.id);
+    const busy = await apiPost('/api/admin/applications/' + application.id + '/resend-credentials').set('Authorization', `Bearer ${adminToken}`).send({});
+    expect(busy.status).toBe(409);
+    await db.prepare("UPDATE registration_applications SET delivery_started_at = NOW() - INTERVAL '11 minutes' WHERE id = ?").run(application.id);
+    const retry = await apiPost('/api/admin/applications/' + application.id + '/resend-credentials').set('Authorization', `Bearer ${adminToken}`).send({});
+    expect(retry.body.deliveryStatus).toBe('sent');
+  });
+
+  it('migrates a legacy pending user and provisions that account without making a duplicate', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { hashPassword } = await import('../server/auth.js');
+    await db.prepare("INSERT INTO users (name, email, password_hash, role, approval_status) VALUES (?, ?, ?, 'director', 'pending')")
+      .run('Legacy Director', 'legacy@school.ru', hashPassword('old-password'));
+    const migration = readFileSync(new URL('../server/migrations/postgres/022_invitation_registration.up.sql', import.meta.url), 'utf8');
+    // DDL is covered by bootstrap; pg-mem cannot re-run CREATE TABLE IF NOT EXISTS with defaults.
+    await db.exec(migration.slice(migration.indexOf('INSERT INTO registration_applications')));
+    const application = await db.prepare('SELECT id, user_id FROM registration_applications WHERE email = ?').get('legacy@school.ru');
+    expect(application.user_id).toBeTruthy();
+    mailConfigured.mockReturnValueOnce(false);
+    const noMail = await apiPut('/api/admin/applications/' + application.id).set('Authorization', `Bearer ${adminToken}`).send({ status: 'approved' });
+    expect(noMail.status).toBe(503);
+    const approve = await apiPut('/api/admin/applications/' + application.id).set('Authorization', `Bearer ${adminToken}`).send({ status: 'approved' });
+    expect(approve.body.deliveryStatus).toBe('sent');
+    expect(issuedPasswords.get('legacy@school.ru')).toMatch(/^[A-Za-z0-9_-]{24}$/);
+    expect(Number((await db.prepare('SELECT COUNT(*) AS c FROM users WHERE email = ?').get('legacy@school.ru')).c)).toBe(1);
+    const login = await apiPost('/api/auth/login').send({ email: 'legacy@school.ru', password: issuedPasswords.get('legacy@school.ru') });
+    expect(login.status).toBe(200);
+  });
+});
+
+describe('Invitation email verification', () => {
+  const createLink = () => apiPost('/api/admin/registration-links')
+    .set('Authorization', `Bearer ${adminToken}`).send({ maxRegistrations: 1, verifyEmail: true });
+  const register = (link, email) => apiPost('/api/auth/register')
+    .send({ name: 'Verified Director', email, inviteToken: link.path.split('/').pop(), ...registrationPasswords });
+  const confirm = (verificationId, code) => apiPost('/api/auth/register/confirm').send({ verificationId, code });
+
+  it('creates access once after a correct code, and counts only confirmed accounts toward the link limit', async () => {
+    const { body: { link } } = await createLink();
+    const first = 'verify-first@school.ru';
+    const second = 'verify-second@school.ru';
+    const start = await register(link, first);
+    expect(start.status).toBe(202);
+    expect(start.body).toMatchObject({ verificationRequired: true, expiresInMinutes: 10 });
+    expect(start.body.code).toBeUndefined();
+    const verificationId = start.body.verificationId;
+    const code = registrationCodes.get(first);
+    expect(code).toMatch(/^\d{6}$/);
+    const other = await register(link, second);
+    expect(other.status).toBe(202);
+    const login = () => apiPost('/api/auth/login').send({ email: first, password: chosenPassword });
+    expect((await login()).status).toBe(401);
+    expect((await confirm(verificationId, code === '000000' ? '000001' : '000000')).status).toBe(400);
+    const confirmations = await Promise.all([confirm(verificationId, code), confirm(verificationId, code)]);
+    expect(confirmations.map((res) => res.status).sort()).toEqual([201, 400]);
+    expect((await confirm(other.body.verificationId, registrationCodes.get(second))).status).toBe(410);
+    expect((await login()).body.user).toMatchObject({ email: first, role: 'director' });
+    const applications = await apiGet('/api/admin/applications').set('Authorization', `Bearer ${adminToken}`);
+    const application = applications.body.applications.find((item) => item.email === first);
+    expect(application).toMatchObject({ status: 'approved', linkId: link.id, canRetryDelivery: false });
+    expect(application.emailVerifiedAt).toBeTruthy();
+  });
+
+  it('rejects expired codes, limits guesses, and leaves room when delivery fails', async () => {
+    const { body: { link } } = await createLink();
+    const email = 'verify-retry@school.ru';
+    sendRegistrationCode.mockResolvedValueOnce({ sent: false });
+    expect((await register(link, email)).status).toBe(503);
+    const expired = await register(link, email);
+    await db.prepare("UPDATE registration_verifications SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = ?")
+      .run(expired.body.verificationId);
+    expect((await confirm(expired.body.verificationId, registrationCodes.get(email))).status).toBe(400);
+    const fresh = await register(link, email);
+    expect(fresh.status).toBe(202);
+    const code = registrationCodes.get(email);
+    for (let i = 0; i < 5; i++) {
+      expect((await confirm(fresh.body.verificationId, code === '000000' ? '000001' : '000000')).status).toBe(400);
+    }
+    expect((await confirm(fresh.body.verificationId, code)).status).toBe(429);
+  });
+});
+
 describe('Profile', () => {
   it('GET /api/profile — возвращает профиль', async () => {
     const res = await apiGet('/api/profile').set('Authorization', `Bearer ${token}`);
@@ -315,6 +540,7 @@ describe('Profile', () => {
 
   it('PUT /api/profile — сохраняет профиль', async () => {
     const res = await apiPut('/api/profile').set('Authorization', `Bearer ${token}`).send({
+      phone: '+7 (999) 999-99-99',
       experience: 'Тестовый опыт',
       interests: 'Тестовые интересы',
       isMentor: true,
@@ -858,6 +1084,64 @@ describe('AI search', () => {
       global.fetch = realFetch;
       if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
       else delete process.env.OPENAI_API_KEY;
+      await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(director.id);
+    }
+  });
+
+  it('переиндексирует профиль для Яндекса и обрабатывает вложенный ответ Responses API', async () => {
+    const director = await db
+      .prepare("SELECT id FROM users WHERE role = 'director' AND approval_status = 'approved' AND email <> 'test@school.ru' LIMIT 1")
+      .get();
+    const directorToken = signToken(director);
+    const reindex = () => apiPost('/api/ai/reindex/me').set('Authorization', `Bearer ${directorToken}`);
+    const search = () => apiPost('/api/ai/search').set('Authorization', `Bearer ${token}`).send({
+      query: 'Нужен коллега с опытом школьной медиации',
+    });
+    const originalFetch = global.fetch;
+    const calls = [];
+    vi.stubEnv('OPENAI_API_KEY', 'test-openai-key');
+    vi.stubEnv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small');
+    global.fetch = async (url, options) => {
+      const body = JSON.parse(options.body);
+      calls.push({ url, headers: options.headers, body });
+      const answer = body.input.includes('JSON-объектом')
+        ? { task: 'Внедрить школьную медиацию', keywords: ['медиация'] }
+        : [{ rank: 1, relevant: true, reason: 'Модель подтвердила опыт медиации' }];
+      const data = url.endsWith('/embeddings')
+        ? { data: [{ embedding: [1, 0, 0] }] }
+        : { output: [{ content: [{ type: 'output_text', text: JSON.stringify(answer) }] }] };
+      return { ok: true, status: 200, json: async () => data };
+    };
+
+    try {
+      expect((await reindex()).body.indexed).toBe(true);
+      vi.stubEnv('AI_PROVIDER', 'yandex');
+      vi.stubEnv('YANDEX_API_KEY', 'test-yandex-key');
+      vi.stubEnv('YANDEX_FOLDER_ID', 'test-folder');
+      vi.stubEnv('YANDEX_ANSWER_MODEL', '');
+
+      expect((await search()).status).toBe(409);
+      expect(calls).toHaveLength(1);
+      expect((await reindex()).body.indexed).toBe(true);
+      expect((await reindex()).body.unchanged).toBe(true);
+
+      const result = await search();
+      expect(result.status).toBe(200);
+      expect(result.body.intent.task).toBe('Внедрить школьную медиацию');
+      expect(result.body.matches[0].reason).toBe('Модель подтвердила опыт медиации');
+      expect(calls.slice(1).map(({ body }) => body.model)).toEqual([
+        'emb://test-folder/text-embeddings-v2-doc/latest',
+        'gpt://test-folder/yandexgpt-5.1',
+        'emb://test-folder/text-embeddings-v2-query/latest',
+        'gpt://test-folder/yandexgpt-5.1',
+      ]);
+      for (const call of calls.slice(1)) {
+        expect(call.url).toMatch(/^https:\/\/ai\.api\.cloud\.yandex\.net\/v1\//);
+        expect(call.headers.Authorization).toBe('Api-Key test-yandex-key');
+      }
+    } finally {
+      global.fetch = originalFetch;
+      vi.unstubAllEnvs();
       await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(director.id);
     }
   });

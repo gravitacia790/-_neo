@@ -11,7 +11,7 @@ export function renderAdminPanel() {
     return;
   }
   container.innerHTML = '<h2 class="tab-title">Админ-панель</h2><div>Загрузка...</div>';
-  Promise.all([
+  return Promise.all([
     API.getAdminOverview(),
     API.getAdminApplications(),
     API.getAdminUsers(),
@@ -19,6 +19,7 @@ export function renderAdminPanel() {
     API.getAdminRegistrations(),
     API.getAdminMaterials(),
     API.getAdminAnnouncements(),
+    API.getRegistrationLinks(),
   ])
     .then(function (results) {
       var overview = results[0].overview || {};
@@ -36,6 +37,7 @@ export function renderAdminPanel() {
         registrations: registrations,
         materials: materials,
         announcements: announcements,
+        registrationLinks: results[7].links || [],
       });
       var html =
         '<h2 class="tab-title">Админ-панель</h2>' +

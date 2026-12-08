@@ -1,17 +1,6 @@
 const { db } = require('../db');
 const logger = require('../logger');
-
-const MODEL = process.env.OPENAI_ANSWER_MODEL || 'gpt-5.4-mini';
-
-function getOutputText(data) {
-  if (data && typeof data.output_text === 'string') return data.output_text.trim();
-  if (!data || !Array.isArray(data.output)) return '';
-  return data.output
-    .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
-    .map((item) => item.text || '')
-    .join('')
-    .trim();
-}
+const { getAiClient, getOutputText } = require('./aiClient');
 
 async function loadContext(userId) {
   const row = await db
@@ -64,20 +53,14 @@ function parsePlan(text) {
 }
 
 async function generatePlan(user, request) {
-  const apiKey = String(process.env.OPENAI_API_KEY || '').trim();
-  if (!apiKey) {
-    const error = new Error('AI-наставник пока не подключён.');
-    error.status = 503;
-    throw error;
-  }
+  const client = getAiClient('AI-наставник');
   const context = await loadContext(user.id);
   let response;
   try {
-    response = await fetch('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: MODEL,
+    response = await client.request(
+      'responses',
+      {
+        model: client.answerModel,
         input:
           'Ты методист и AI-наставник директора школы. Создай реалистичный трек развития на 4 недели. ' +
           'Не выдумывай нормативные требования и не используй персональные данные учеников. ' +
@@ -86,9 +69,9 @@ async function generatePlan(user, request) {
           context +
           '\n\nЗапрос директора:\n' +
           request,
-      }),
-      signal: AbortSignal.timeout(30000),
-    });
+      },
+      30000
+    );
   } catch (_) {
     const error = new Error('Не удалось связаться с AI-наставником. Попробуйте ещё раз.');
     error.status = 503;
@@ -103,7 +86,7 @@ async function generatePlan(user, request) {
     });
     const error = new Error(
       response.status === 401
-        ? 'AI-наставник не авторизован. Проверьте ключ OpenAI на сервере.'
+        ? 'AI-наставник не авторизован. Проверьте ключ AI-сервиса на сервере.'
         : 'AI-наставник временно недоступен. Попробуйте ещё раз немного позже.'
     );
     error.status = response.status >= 500 ? 503 : 400;

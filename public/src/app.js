@@ -1,5 +1,5 @@
 import { API } from './api.js';
-import { logout, showLoginModal, showRegisterModal } from './auth.js';
+import { logout, showLoginModal } from './auth.js';
 import { bindDirectorSearch } from './directors-actions.js';
 import { bindDirectorSegments, bindFavoritesSort, resetDirectorsEntryState } from './directors.js';
 import { bindCreateEvent } from './events-actions.js';
@@ -296,7 +296,6 @@ export function initApp() {
   initStaticViewBindings();
 
   document.getElementById('loginBtn').onclick = showLoginModal;
-  document.getElementById('registerBtn').onclick = showRegisterModal;
   document.getElementById('logoutBtn').onclick = logout;
 
   bindCreateEvent();

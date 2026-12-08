@@ -11,7 +11,7 @@ export function getAdminSectionRegistry(data) {
     {
       id: 'applications',
       label: 'Заявки' + (pendingApplicationsCount ? ' (' + pendingApplicationsCount + ')' : ''),
-      render: function () { return buildApplicationsSection(data.applications); },
+      render: function () { return buildApplicationsSection(data.applications, data.registrationLinks || []); },
     },
     { id: 'directors', label: 'Директора', render: function () { return buildDirectorsSection(data.users); } },
     { id: 'events', label: 'Мероприятия', render: function () { return buildEventsSection(data.events); } },
@@ -116,21 +116,42 @@ function buildTrends(data) {
   return h`<h3 class="section-label" style="margin-top:18px;">Тренды за 30 дней</h3><div class="admin-overview-lists">${sparks}</div>`;
 }
 
-export function buildApplicationsSection(applications) {
-  if (!applications.length) {
-    return h`<section class="admin-section" data-admin-panel="applications"><h3 class="section-label">Заявки на регистрацию</h3><div class="list-state">Новых заявок нет.</div></section>`;
-  }
-  return h`<section class="admin-section" data-admin-panel="applications"><h3 class="section-label">Заявки на регистрацию</h3><div class="admin-card-list">${applications.map(function (item) {
-    return h`<div class="admin-list-card admin-application-card"><strong>${item.name}</strong><p>${item.email}${
-      item.phone ? ' • ' + item.phone : ''
-    }</p><small>${item.status === 'rejected' ? 'Отклонена' : 'Ожидает решения'} • ${formatAdminDate(
-      item.createdAt
-    )}</small><div class="admin-application-actions"><button class="save-btn approve-application-btn" data-id="${
-      item.id
-    }">Одобрить</button><button class="ghost-btn reject-application-btn" data-id="${
-      item.id
-    }">Отклонить</button></div></div>`;
-  })}</div></section>`;
+export function buildApplicationsSection(applications, links) {
+  var activeLinks = links.filter(function (link) { return !link.revokedAt; });
+  var linkCards = activeLinks.map(function (link) {
+    var url = new URL(link.path, window.location.origin).href;
+    var count = link.registrationCount || 0;
+    var limit = link.maxRegistrations;
+    var status = limit != null && count >= limit ? 'Лимит исчерпан' : 'Принимает заявки';
+    var usageLabel = link.verifyEmail ? 'Подтверждено регистраций' : 'Подано заявок';
+    var usage = limit == null ? `${usageLabel}: ${count}, без лимита` : `${usageLabel}: ${count} из ${limit}`;
+    return h`<div class="admin-list-card"><strong>Ссылка от ${formatAdminDate(link.createdAt)}</strong><p>${status}. ${usage}</p><small>${link.verifyEmail ? 'Подтверждение по почте' : 'Ручное одобрение'}</small><label class="registration-link-label">Ссылка для директоров<input class="registration-link-input" type="text" value="${url}" readonly></label><div class="admin-application-actions"><button class="ghost-btn copy-registration-link-btn" data-url="${url}">Копировать ссылку</button><button class="ghost-btn revoke-registration-link-btn" data-id="${link.id}">Закрыть ссылку</button></div></div>`;
+  });
+  var cards = applications.map(function (item) {
+    var approved = item.status === 'approved';
+    var statusLabel = approved ? 'Аккаунт создан' : item.status === 'rejected' ? 'Заявка отклонена' : 'Ожидает проверки';
+    var sentLabel = item.usesChosenPassword ? 'Подтверждение отправлено на почту' : 'Письмо с логином и паролем отправлено';
+    var mailLabel = item.deliveryStatus === 'sent' ? sentLabel
+      : item.deliveryStatus === 'failed' ? 'Письмо не отправлено'
+      : item.deliveryStatus === 'sending' ? 'Письмо отправляется'
+      : item.emailVerifiedAt ? 'Почта подтверждена кодом'
+      : approved ? 'Доступен вход с выбранным паролем' : '';
+    var approveLabel = item.usesChosenPassword ? 'Создать аккаунт' : 'Создать аккаунт и отправить письмо';
+    return h`<div class="admin-list-card admin-application-card"><strong>${item.name}</strong><p>${item.email}</p><small>${statusLabel} • ${formatAdminDate(item.createdAt)}</small>${mailLabel ? h`<p>${mailLabel}${item.credentialsSentAt ? ' • ' + formatAdminDate(item.credentialsSentAt) : ''}</p>` : ''}<small>${item.linkPath ? 'По ссылке: ' + new URL(item.linkPath, window.location.origin).href : 'Заявка из предыдущей версии'}</small><div class="admin-application-actions">${!approved ? h`<button class="save-btn approve-application-btn" data-id="${item.id}">${approveLabel}</button>${item.status !== 'rejected' ? h`<button class="ghost-btn reject-application-btn" data-id="${item.id}">Отклонить</button>` : ''}` : item.canRetryDelivery ? h`<button class="save-btn resend-credentials-btn" data-id="${item.id}">Повторить отправку письма</button>` : ''}</div></div>`;
+  });
+  return h`<section class="admin-section" data-admin-panel="applications">
+    <h3 class="section-label">Приглашение директоров</h3>
+    <form id="createRegistrationLinkForm" class="admin-form-card">
+      <label class="registration-link-label" for="registrationLinkLimit">Максимум регистраций по ссылке</label>
+      <input id="registrationLinkLimit" name="maxRegistrations" type="number" min="1" max="2147483647" step="1" placeholder="Без ограничения">
+      <label class="registration-link-label"><input name="verifyEmail" type="checkbox" checked> Одобрять автоматически после подтверждения почты</label>
+      <p>При подтверждении почты место занимает завершённая регистрация. При ручном одобрении место занимает каждая заявка.</p>
+      <button class="save-btn" id="createRegistrationLinkBtn" type="submit">Сгенерировать ссылку</button>
+    </form>
+    <div class="admin-card-list">${linkCards}</div>
+    <h3 class="section-label">Заявки и созданные аккаунты</h3>
+    <div class="admin-card-list">${cards.length ? cards : h`<div class="list-state">Новых заявок нет. Направьте директорам ссылку для подачи данных.</div>`}</div>
+  </section>`;
 }
 
 export function buildOverviewLists(overview) {

@@ -1,5 +1,11 @@
 const path = require('path');
 const { defineConfig, devices } = require('@playwright/test');
+const fs = require('fs');
+const os = require('os');
+
+if (!process.env.E2E_MAILBOX) {
+  process.env.E2E_MAILBOX = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gravitacia-e2e-mail-')), 'messages.jsonl');
+}
 
 const e2ePort = Number(process.env.E2E_PORT || 3100);
 const e2eBaseUrl = `http://127.0.0.1:${e2ePort}`;
@@ -15,6 +21,7 @@ module.exports = defineConfig({
     timeout: 10000,
   },
   fullyParallel: false,
+  globalTeardown: require.resolve('./e2e/helpers/cleanup-mailbox.js'),
   retries: process.env.CI ? 1 : 0,
   workers: 1,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : [['list']],
@@ -46,6 +53,7 @@ module.exports = defineConfig({
           ADMIN_PASSWORD: 'admin123',
           REDIS_ENABLED: 'false',
           REDIS_URL: '',
+          E2E_MAILBOX: process.env.E2E_MAILBOX,
         },
       },
 });

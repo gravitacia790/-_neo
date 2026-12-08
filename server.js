@@ -69,7 +69,7 @@ function createApp(options) {
         level: 'info',
         event: 'http.request',
         method: tokens.method(req, res),
-        path: tokens.url(req, res),
+        path: tokens.url(req, res).replace(/(\/join\/|\/api\/auth\/invitations\/)[^/?]+/g, '$1[invitation]'),
         status: Number(tokens.status(req, res)),
         duration_ms: Number(tokens['response-time'](req, res)),
       });
@@ -115,26 +115,23 @@ function createApp(options) {
   });
   app.use('/api', apiLimiter);
 
-  const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: config.NODE_ENV === 'test' ? 1000 : 10,
-    store: buildRateLimitStore('rl:auth:'),
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Слишком много попыток входа, попробуйте через 15 минут' },
-  });
-
-  app.use('/api/auth', authLimiter);
-  const passwordRecoveryLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5,
-    store: buildRateLimitStore('rl:pwd:'),
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Слишком много попыток восстановления пароля, попробуйте позже' },
-  });
-  app.use('/api/auth/forgot-password', passwordRecoveryLimiter);
-  app.use('/api/auth/reset-password', passwordRecoveryLimiter);
+  function authRateLimit(prefix, max, message) {
+    return rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max,
+      store: buildRateLimitStore(prefix),
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { error: message },
+    });
+  }
+  app.post('/api/auth/login', authRateLimit('rl:login:', 90, 'Слишком много попыток входа, попробуйте через 15 минут'));
+  app.post('/api/auth/register', authRateLimit('rl:register:', 45, 'Слишком много заявок на регистрацию, попробуйте позже'));
+  app.post('/api/auth/register/confirm', authRateLimit('rl:reg-confirm:', 60, 'Слишком много попыток подтвердить регистрацию, попробуйте позже'));
+  app.post(
+    ['/api/auth/forgot-password', '/api/auth/reset-password'],
+    authRateLimit('rl:pwd:', 5, 'Слишком много попыток восстановления пароля, попробуйте позже')
+  );
   const messagesSendLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 30,
@@ -161,6 +158,11 @@ function createApp(options) {
   app.use('/api/development', require('./server/routes/development'));
   app.use('/api/docs', require('./server/routes/docs'));
 
+  app.get('/join/:token', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.sendFile(path.join(__dirname, 'public', 'invitation.html'));
+  });
   app.use(express.static(path.join(__dirname, 'public')));
   app.get('/', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'index.html'));

@@ -5,7 +5,6 @@ const { addActivity } = require('../rating');
 const { reindexDirector } = require('./directorsService');
 
 function reindexAiProfileInBackground(userId) {
-  if (!process.env.OPENAI_API_KEY) return;
   try {
     require('./aiSearchService').reindexDirectorAi(userId).catch(() => {});
   } catch (_) {

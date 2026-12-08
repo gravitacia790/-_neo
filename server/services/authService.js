@@ -2,8 +2,7 @@ const crypto = require('crypto');
 const { db } = require('../db');
 const logger = require('../logger');
 const { hashPassword, verifyPassword, signToken } = require('../auth');
-const { ensureRatingRow } = require('../rating');
-const { sendPasswordResetCode } = require('./notifier');
+const notifier = require('./notifier');
 const { insertNotificationsForUsers, notifyUser } = require('../ws');
 const { sendPushToMany } = require('../push');
 
@@ -49,55 +48,39 @@ async function notifyAdminsAboutRegistration(user) {
   }
 }
 
-async function registerDirector(data) {
-  const existing = await db.prepare('SELECT id, approval_status FROM users WHERE email = ?').get(data.email);
-  if (existing) return { error: 'Пользователь с таким email уже существует', status: 409 };
-
-  const hash = hashPassword(data.password);
-  const info = await db
-    .prepare(
-      `INSERT INTO users (email, password_hash, name, phone, role, approval_status)
-       VALUES (?, ?, ?, ?, 'director', 'pending')
-       RETURNING id`
-    )
-    .run(data.email, hash, data.name, data.phone || '');
-  await ensureRatingRow(info.lastInsertRowid);
-
-  const user = await getSafeUserById(info.lastInsertRowid);
-  await notifyAdminsAboutRegistration(user);
-  return {
-    user,
-    pendingApproval: true,
-    message: 'Заявка отправлена администратору. Вход станет доступен после подтверждения.',
-  };
-}
-
 async function loginUser(data) {
   const user = await db
     .prepare(
-      `SELECT id, email, name, role, password_hash, failed_login_attempts, locked_until, approval_status
+      `SELECT id, email, name, role, password_hash, locked_until, approval_status
        FROM users
        WHERE email = ?`
     )
     .get(data.email);
   if (!user) return { error: 'Неверный email или пароль', status: 401 };
 
-  if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
-    return { error: 'Аккаунт временно заблокирован после неудачных попыток входа', status: 429 };
-  }
+  const locked = { error: 'Аккаунт временно заблокирован после неудачных попыток входа', status: 429 };
+  if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) return locked;
 
   if (!verifyPassword(data.password, user.password_hash)) {
-    const failed = (user.failed_login_attempts || 0) + 1;
-    const shouldLock = failed >= MAX_FAILED_LOGIN_ATTEMPTS;
-    await db.prepare('UPDATE users SET failed_login_attempts = ?, locked_until = ? WHERE id = ?').run(
-      shouldLock ? 0 : failed,
-      shouldLock ? new Date(Date.now() + LOGIN_LOCK_MINUTES * 60000).toISOString() : null,
-      user.id
+    const now = Date.now();
+    const failure = await db.prepare(
+      `UPDATE users
+       SET failed_login_attempts = CASE WHEN failed_login_attempts + 1 >= ? THEN 0 ELSE failed_login_attempts + 1 END,
+           locked_until = CASE WHEN failed_login_attempts + 1 >= ? THEN CAST(? AS TIMESTAMPTZ) ELSE NULL END
+       WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?)
+       RETURNING locked_until`
+    ).get(
+      MAX_FAILED_LOGIN_ATTEMPTS,
+      MAX_FAILED_LOGIN_ATTEMPTS,
+      new Date(now + LOGIN_LOCK_MINUTES * 60000).toISOString(),
+      user.id,
+      new Date(now).toISOString()
     );
-    return {
-      error: shouldLock ? 'Слишком много неудачных попыток. Аккаунт временно заблокирован.' : 'Неверный email или пароль',
-      status: shouldLock ? 429 : 401,
-    };
+    if (!failure) return locked;
+    if (failure.locked_until) {
+      return { error: 'Слишком много неудачных попыток. Аккаунт временно заблокирован.', status: 429 };
+    }
+    return { error: 'Неверный email или пароль', status: 401 };
   }
 
   if (user.role !== 'admin' && user.approval_status !== 'approved') {
@@ -107,7 +90,12 @@ async function loginUser(data) {
     return { error: 'Заявка ожидает подтверждения администратора.', status: 403 };
   }
 
-  await db.prepare('UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = ?').run(user.id);
+  const unlocked = await db.prepare(
+    `UPDATE users SET failed_login_attempts = 0, locked_until = NULL
+     WHERE id = ? AND (locked_until IS NULL OR locked_until <= ?)
+     RETURNING id`
+  ).get(user.id, new Date().toISOString());
+  if (!unlocked) return locked;
   const safeUser = { id: user.id, email: user.email, name: user.name, role: user.role };
   return { user: safeUser, token: signToken(safeUser) };
 }
@@ -135,13 +123,13 @@ async function createResetCode(email) {
   const maxRow = await db.prepare('SELECT max_user_id FROM profiles WHERE user_id = ?').get(user.id);
   const maxUserId = maxRow && maxRow.max_user_id ? maxRow.max_user_id : null;
   try {
-    await sendPasswordResetCode({ email: user.email, maxUserId }, code, RESET_CODE_EXPIRY_MINUTES);
+    await notifier.sendPasswordResetCode({ email: user.email, maxUserId }, code, RESET_CODE_EXPIRY_MINUTES);
   } catch (err) {
     logger.warn('auth.reset_code_send_failed', { message: err.message });
   }
 
-  // Вне production отдаём код в ответе, чтобы dev/тесты работали без SMTP.
-  if (process.env.NODE_ENV !== 'production') payload.code = code;
+  // Keep the local fallback available only when no delivery channel is configured.
+  if (process.env.NODE_ENV !== 'production' && !notifier.emailConfigured() && !maxUserId) payload.code = code;
   return payload;
 }
 
@@ -193,6 +181,6 @@ module.exports = {
   createResetCode,
   getSafeUserById,
   loginUser,
-  registerDirector,
+  notifyAdminsAboutRegistration,
   resetPasswordWithCode,
 };

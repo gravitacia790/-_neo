@@ -26,13 +26,20 @@ const publicSource = publicFiles.map((f) => read(f)).join('\n');
 
 const controls = [
   { id: 'loginBtn', apiMethod: null, kind: 'local' },
-  { id: 'registerBtn', apiMethod: null, kind: 'local' },
   { id: 'doLoginBtn', apiMethod: 'login', kind: 'db' },
   { id: 'forgotPasswordLink', apiMethod: null, kind: 'local' },
   { id: 'doForgotBtn', apiMethod: 'forgotPassword', kind: 'db' },
   { id: 'backToLoginLink', apiMethod: null, kind: 'local' },
   { id: 'doResetBtn', apiMethod: 'resetPassword', kind: 'db' },
-  { id: 'doRegisterBtn', apiMethod: 'register', kind: 'db' },
+  { id: 'invitationSubmit', apiMethod: 'register', kind: 'db' },
+  { id: 'invitationConfirm', apiMethod: 'confirmRegistration', kind: 'db' },
+  { id: 'invitationBack', apiMethod: null, kind: 'local' },
+  { id: 'createRegistrationLinkBtn', apiMethod: 'createRegistrationLink', kind: 'db' },
+  { selector: '.approve-application-btn', apiMethod: 'updateAdminApplication', kind: 'db' },
+  { selector: '.reject-application-btn', apiMethod: 'updateAdminApplication', kind: 'db' },
+  { selector: '.resend-credentials-btn', apiMethod: 'resendAccountCredentials', kind: 'db' },
+  { selector: '.revoke-registration-link-btn', apiMethod: 'revokeRegistrationLink', kind: 'db' },
+  { selector: '.copy-registration-link-btn', apiMethod: null, kind: 'local' },
   { id: 'notifBell', apiMethod: 'getNotifications', kind: 'db' },
   { id: 'logoutBtn', apiMethod: 'logout', kind: 'no_db_handler' },
   { id: 'notifMarkAllRead', apiMethod: 'markAllNotificationsRead', kind: 'db' },
@@ -85,7 +92,12 @@ function controlExists(control) {
 }
 
 const API_ENDPOINTS = {
+  createRegistrationLink: 'POST /api/admin/registration-links',
+  revokeRegistrationLink: 'DELETE /api/admin/registration-links/:id',
+  updateAdminApplication: 'PUT /api/admin/applications/:id',
+  resendAccountCredentials: 'POST /api/admin/applications/:id/resend-credentials',
   register: 'POST /api/auth/register',
+  confirmRegistration: 'POST /api/auth/register/confirm',
   login: 'POST /api/auth/login',
   logout: 'POST /api/auth/logout',
   forgotPassword: 'POST /api/auth/forgot-password',
@@ -113,6 +125,12 @@ const API_ENDPOINTS = {
 };
 
 const KNOWN_DB_BACKED_ENDPOINTS = new Set([
+  'POST /api/auth/register',
+  'POST /api/auth/register/confirm',
+  'POST /api/admin/registration-links',
+  'DELETE /api/admin/registration-links/:id',
+  'PUT /api/admin/applications/:id',
+  'POST /api/admin/applications/:id/resend-credentials',
   'GET /api/messages',
   'GET /api/notifications',
   'GET /api/directors',
@@ -300,6 +318,7 @@ function buildEndpointCoverage() {
 function addKnownAuthRoutes(endpoints) {
   const known = [
     'POST /api/auth/register',
+    'POST /api/auth/register/confirm',
     'POST /api/auth/login',
     'POST /api/auth/logout',
     'POST /api/auth/forgot-password',

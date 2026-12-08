@@ -32,7 +32,9 @@ Production:
 
 The app serves the static frontend from `public/` and the API from the same Express process.
 
-The product is a closed club for school directors of Moscow Region. Launch access is invitation-only and the scale target is up to 1500 registered accounts, not 1500 concurrent users. The current technical flow is a registration request followed by administrator approval; mandatory invite-token validation is not currently implemented.
+The product is a closed club for school directors of Moscow Region. Launch access is invitation-only and the scale target is up to 1500 registered accounts, not 1500 concurrent users. The current source is maintained in `main`. The entry screen offers login; registration uses an administrator-generated invitation link.
+
+Directors provide their name, email and chosen password. New invitations created in the UI default to automatic approval after email verification: SMTP sends a six-digit code, and successful verification creates the account. The administrator can instead choose manual approval; in that mode an application is stored separately until review. A completed registration consumes a place on an email-verification invitation; submitting an application consumes a place on a manual-approval invitation. Links can be limited or revoked. Legacy applications without a chosen password still require SMTP to deliver generated credentials.
 
 ## 3. Environment
 
@@ -47,6 +49,7 @@ JWT_SECRET=<random string, at least 32 chars>
 DATABASE_URL=postgres://user:password@host:5432/database
 ADMIN_EMAIL=admin@example.ru
 ADMIN_PASSWORD=<strong password, at least 10 chars>
+APP_URL=https://your-domain.example
 TRUST_PROXY=1
 ```
 
@@ -72,7 +75,7 @@ Set `REDIS_ENABLED=false` only for local or single-instance operation without Re
 Install dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
 Apply migrations:
@@ -84,7 +87,7 @@ npm run db:migrate
 Start the server:
 
 ```bash
-npm start
+npm run dev
 ```
 
 Open:
@@ -92,6 +95,8 @@ Open:
 ```text
 http://localhost:3000
 ```
+
+The frontend is built before the development server starts. For production, run `npm run build`, then `npm start`. The `.env` file, PostgreSQL data, user uploads and database backups are excluded from Git and must be supplied separately when moving the project. Development and test environments seed demonstration accounts by default; production does so only with `DEMO_MODE=true` or `SEED_DEMO=true`. The login form does not display demo credentials.
 
 ## 5. Migrations
 
@@ -247,7 +252,8 @@ Password reset (self-service, OTP):
 - `POST /api/auth/forgot-password` issues a 6-digit code, stored only as a SHA-256 hash with a 10-minute TTL; previous active codes are invalidated;
 - the code is delivered by email via SMTP (`server/services/notifier.js`). Configure `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/`SMTP_USER`/`SMTP_PASS`/`MAIL_FROM` (see `.env.example`);
 - after configuring SMTP, send a live check with `npm run mail:test -- recipient@example.com`; the command prints only whether settings are present and does not echo the password;
-- if SMTP is not configured, email is silently skipped — outside production the code is returned in the API response for dev/test only (never in production);
+- SMTP is disabled in automated tests by default. Set `SMTP_ENABLE_IN_TEST=true` on a local preview process to send real mail with the in-memory database.
+- Outside production, the API returns a recovery code for local testing only when the account has no configured delivery channel.
 - `POST /api/auth/reset-password` takes `{ email, code, password }`; max 5 attempts per code, then it is invalidated;
 - responses never reveal whether an account exists (anti-enumeration);
 - the `forgot-password`/`reset-password` endpoints are rate-limited (5 / 15 min);
@@ -285,3 +291,17 @@ MAX messenger integration (account linking + code/notification delivery):
 Extended release-readiness checklist for up to 1500 registered accounts:
 
 - [`docs/GO_LIVE_1500.md`](GO_LIVE_1500.md)
+
+## Invitation account provisioning
+
+Configure SMTP, MAIL_FROM and the canonical APP_URL to send account emails in production. Applications with a chosen password can be approved without SMTP. Older applications that have no chosen password require SMTP to deliver the generated password.
+
+Migration 022 creates registration_links and registration_applications and imports pending/rejected legacy users without deleting them. Existing approved accounts are unchanged. Application IDs are independent from user IDs. Back up the database before applying migrations.
+
+The administrator generates a link under Applications and can set its limit. For new links created in the UI, email verification is selected by default. It requires SMTP. The six-digit code expires after 10 minutes and allows five guesses. Confirming the code creates the approved account and uses one place on the link. For manual approval links, each submission counts toward the limit, including applications later rejected.
+
+Migration 024 adds limits and chosen passwords. Migration 025 adds email verification. Existing links keep manual approval. API clients can pass `verifyEmail: true` when creating a link to enable email verification.
+
+The account and its password hash are saved in a transaction. SMTP runs after commit. The confirmation email for an application with a chosen password includes the login URL and email address. Retrying that email preserves the password. For older applications, a retry generates a fresh password for the same account. The application API stores and returns no plaintext passwords.
+
+E2E tests capture credential emails in a temporary local mailbox via the test-server preload. They do not contact real SMTP or expose a test-mail endpoint. The mailbox is removed after the run.

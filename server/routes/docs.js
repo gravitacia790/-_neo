@@ -2,6 +2,7 @@ const express = require('express');
 const swaggerUi = require('swagger-ui-express');
 const authRequired = require('../middleware/authRequired');
 const adminRequired = require('../middleware/adminRequired');
+const { INVITATION_TOKEN_PATTERN } = require('../services/registrationService');
 
 const SPEC = {
   openapi: '3.0.3',
@@ -66,7 +67,8 @@ const SPEC = {
     '/api/auth/register': {
       post: {
         tags: ['Auth'],
-        summary: 'Регистрация',
+        summary: 'Подать заявку или запросить код подтверждения почты по приглашению',
+        security: [],
         requestBody: {
           required: true,
           content: {
@@ -76,24 +78,29 @@ const SPEC = {
                 properties: {
                   name: { type: 'string' },
                   email: { type: 'string' },
-                  phone: { type: 'string' },
-                  password: { type: 'string' },
+                  inviteToken: { type: 'string', pattern: INVITATION_TOKEN_PATTERN.source },
+                  password: { type: 'string', format: 'password', minLength: 8, description: 'Цифра, строчная и заглавная английские буквы. До 72 байт.' },
+                  passwordConfirmation: { type: 'string', format: 'password' },
                 },
-                required: ['name', 'email', 'password'],
+                required: ['name', 'email', 'inviteToken', 'password', 'passwordConfirmation'],
+                additionalProperties: false,
               },
             },
           },
         },
         responses: {
           202: {
-            description: 'Заявка создана и ожидает подтверждения администратора',
+            description: 'Заявка ожидает решения администратора или отправлен код подтверждения почты',
             content: {
               'application/json': {
                 schema: {
                   type: 'object',
                   properties: {
-                    user: { $ref: '#/components/schemas/User' },
-                    pendingApproval: { type: 'boolean', example: true },
+                    ok: { type: 'boolean' },
+                    pendingApproval: { type: 'boolean', example: true, description: 'Для ссылки с ручным одобрением' },
+                    verificationRequired: { type: 'boolean', description: 'Для ссылки с подтверждением почты' },
+                    verificationId: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+                    expiresInMinutes: { type: 'integer', example: 10 },
                     message: { type: 'string' },
                   },
                 },
@@ -101,7 +108,66 @@ const SPEC = {
             },
           },
           409: { description: 'Email занят' },
+          410: { description: 'Лимит регистраций исчерпан' },
         },
+      },
+    },
+    '/api/auth/register/confirm': {
+      post: {
+        tags: ['Auth'], summary: 'Подтвердить почту кодом из письма и создать аккаунт', security: [],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: {
+            type: 'object',
+            properties: { verificationId: { type: 'string', pattern: '^[a-f0-9]{64}$' }, code: { type: 'string', pattern: '^[0-9]{6}$' } },
+            required: ['verificationId', 'code'],
+            additionalProperties: false,
+          } } },
+        },
+        responses: {
+          201: { description: 'Почта подтверждена, аккаунт создан' },
+          400: { description: 'Неверный или просроченный код' },
+          404: { description: 'Приглашение закрыто' },
+          409: { description: 'Email занят' },
+          410: { description: 'Лимит регистраций исчерпан' },
+          429: { description: 'Превышено число попыток' },
+        },
+      },
+    },
+    '/api/auth/invitations/{token}': {
+      get: {
+        tags: ['Auth'], summary: 'Проверить активность приглашения', security: [],
+        parameters: [{ in: 'path', name: 'token', required: true, schema: { type: 'string', pattern: INVITATION_TOKEN_PATTERN.source } }],
+        responses: { 200: { description: 'Приглашение активно' }, 404: { description: 'Ссылка недействительна или закрыта' }, 410: { description: 'Лимит регистраций исчерпан' } },
+      },
+    },
+    '/api/admin/registration-links': {
+      get: { tags: ['Admin'], summary: 'Список ссылок приглашения', responses: { 200: { description: 'Ссылки администратора' } } },
+      post: {
+        tags: ['Admin'], summary: 'Создать ссылку приглашения',
+        requestBody: {
+          content: { 'application/json': { schema: {
+            type: 'object', properties: {
+              maxRegistrations: { type: 'integer', minimum: 1, maximum: 2147483647, nullable: true },
+              verifyEmail: { type: 'boolean', default: false, description: 'Автоматически одобрить после подтверждения почты' },
+            },
+          } } },
+        },
+        responses: { 201: { description: 'Ссылка создана' } },
+      },
+    },
+    '/api/admin/registration-links/{id}': {
+      delete: {
+        tags: ['Admin'], summary: 'Закрыть ссылку для новых заявок',
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'Ссылка закрыта' } },
+      },
+    },
+    '/api/admin/applications/{id}/resend-credentials': {
+      post: {
+        tags: ['Admin'], summary: 'Повторить неудачную отправку данных входа с новым паролем',
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'integer' } }],
+        responses: { 200: { description: 'Результат отправки в deliveryStatus' }, 409: { description: 'Письмо уже отправлено или отправляется' }, 503: { description: 'SMTP или APP_URL не настроены' } },
       },
     },
     '/api/auth/login': {
