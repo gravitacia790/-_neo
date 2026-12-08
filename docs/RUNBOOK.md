@@ -32,7 +32,9 @@ Production:
 
 The app serves the static frontend from `public/` and the API from the same Express process.
 
-The product is a closed club for school directors of Moscow Region. Launch access is invitation-only and the scale target is up to 1500 registered accounts, not 1500 concurrent users. Administrators generate reusable invitation links. Directors submit only their name and email; applications do not create user accounts. After review, the administrator provisions an account and emails generated credentials. Links can be revoked; failed email delivery can be retried with a new password.
+The product is a closed club for school directors of Moscow Region. Launch access is invitation-only and the scale target is up to 1500 registered accounts, not 1500 concurrent users. The current source is maintained in `main`. The entry screen offers login; registration uses an administrator-generated invitation link.
+
+Directors provide their name, email and chosen password. New invitations created in the UI default to automatic approval after email verification: SMTP sends a six-digit code, and successful verification creates the account. The administrator can instead choose manual approval; in that mode an application is stored separately until review. A completed registration consumes a place on an email-verification invitation; submitting an application consumes a place on a manual-approval invitation. Links can be limited or revoked. Legacy applications without a chosen password still require SMTP to deliver generated credentials.
 
 ## 3. Environment
 
@@ -73,7 +75,7 @@ Set `REDIS_ENABLED=false` only for local or single-instance operation without Re
 Install dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
 Apply migrations:
@@ -85,7 +87,7 @@ npm run db:migrate
 Start the server:
 
 ```bash
-npm start
+npm run dev
 ```
 
 Open:
@@ -93,6 +95,8 @@ Open:
 ```text
 http://localhost:3000
 ```
+
+The frontend is built before the development server starts. For production, run `npm run build`, then `npm start`. The `.env` file, PostgreSQL data, user uploads and database backups are excluded from Git and must be supplied separately when moving the project. Development and test environments seed demonstration accounts by default; production does so only with `DEMO_MODE=true` or `SEED_DEMO=true`. The login form does not display demo credentials.
 
 ## 5. Migrations
 

@@ -1,9 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { readCredentials } = require('./helpers/registration');
 
-test('director confirms email and signs in without manual approval on a limited invitation', async ({
-  page,
-}) => {
+test('director confirms email and signs in without manual approval on a limited invitation', async ({ page }) => {
   const email = 'invitation-flow-' + Date.now() + '@school.ru';
   const password = 'DirectorPass2026';
   await page.route('https://fonts.googleapis.com/**', (route) => route.abort());
@@ -18,8 +16,9 @@ test('director confirms email and signs in without manual approval on a limited 
   await page.click('[data-admin-section="applications"]');
   await page.fill('#registrationLinkLimit', '1');
   await expect(page.getByRole('checkbox', { name: 'Одобрять автоматически после подтверждения почты' })).toBeChecked();
-  const creation = page.waitForResponse((response) =>
-    new URL(response.url()).pathname === '/api/admin/registration-links' && response.request().method() === 'POST'
+  const creation = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === '/api/admin/registration-links' && response.request().method() === 'POST'
   );
   await page.click('#createRegistrationLinkBtn');
   const created = await creation;
@@ -76,8 +75,11 @@ test('director confirms email and signs in without manual approval on a limited 
   await expect(page.getByText('Лимит исчерпан. Подтверждено регистраций: 1 из 1')).toBeVisible();
   const card = page.locator('.admin-application-card').filter({ hasText: email });
   await expect(card).toContainText('Иванов Иван Иванович');
-  await page.locator('.admin-list-card').filter({ has: input })
-    .getByRole('button', { name: 'Закрыть ссылку', exact: true }).click();
+  await page
+    .locator('.admin-list-card')
+    .filter({ has: input })
+    .getByRole('button', { name: 'Закрыть ссылку', exact: true })
+    .click();
   await page.locator('[data-dialog-action="confirm"]').click();
   await expect(input).toHaveCount(0);
   await expect(card).toContainText(link);
