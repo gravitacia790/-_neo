@@ -1,7 +1,7 @@
 import { API } from './api.js';
 import { logout, showLoginModal } from './auth.js';
 import { bindDirectorSearch } from './directors-actions.js';
-import { bindDirectorSegments, bindFavoritesSort, resetDirectorsEntryState } from './directors.js';
+import { bindDirectorSegments, bindDirectorsSort, resetDirectorsEntryState } from './directors.js';
 import { bindCreateEvent } from './events-actions.js';
 import { NOTIF } from './notifications.js';
 import { loadUserDataIntoForms } from './profile-loader.js';
@@ -11,6 +11,7 @@ import { initTabs, switchAppTab } from './tabs.js';
 import { isAdmin } from './utils.js';
 import { initStaticViewBindings, renderStaticViews } from './views.js';
 import { WS } from './ws.js';
+import { scrollDirectorsToTop, syncDirectorsScrollButton } from './directors-scroll.js';
 export var APP_RUNTIME = {
   tabsInitialized: false,
   introMinDuration: 5000,
@@ -39,6 +40,7 @@ export function setAppState(state) {
     shell.main.setAttribute('aria-hidden', state === 'app' ? 'false' : 'true');
   }
   syncMobileNavVisibility(state);
+  syncDirectorsScrollButton();
   return shell;
 }
 
@@ -122,6 +124,7 @@ export function syncShellScrollState() {
   if (!app || !main) return;
   var y = Math.max(main.scrollTop || 0, window.scrollY || 0);
   app.classList.toggle('shell-scrolled', y > 6);
+  syncDirectorsScrollButton();
 }
 
 export function bindShellScrollEffects() {
@@ -132,6 +135,8 @@ export function bindShellScrollEffects() {
   main.addEventListener('scroll', syncShellScrollState, { passive: true });
   window.addEventListener('scroll', syncShellScrollState, { passive: true });
   window.addEventListener('resize', syncShellScrollState);
+  var toTopButton = document.getElementById('directorsToTopBtn');
+  if (toTopButton) toTopButton.addEventListener('click', scrollDirectorsToTop);
 }
 
 export function setKeyboardMode(isOpen) {
@@ -301,7 +306,7 @@ export function initApp() {
   bindCreateEvent();
   bindDirectorSearch();
   bindDirectorSegments();
-  bindFavoritesSort();
+  bindDirectorsSort();
   loadCommunityStats();
   bindShellScrollEffects();
   bindViewportKeyboardAdaptation();

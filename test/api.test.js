@@ -702,6 +702,83 @@ describe('Directors', () => {
   });
 });
 
+describe('Director sorting', () => {
+  const prefix = 'ПроверкаСортировки';
+  const ids = [];
+
+  beforeAll(async () => {
+    const admin = await db.prepare("SELECT id FROM users WHERE role = 'admin'").get();
+    const fixtures = [
+      { suffix: 'А', created: '2026-01-01T00:00:00Z', favorite: '2026-01-01T00:00:00Z', mentor: 1 },
+      { suffix: 'Б', created: '2026-03-01T00:00:00Z', favorite: '2026-03-01T00:00:00Z', mentor: 0 },
+      { suffix: 'В', created: '2026-03-01T00:00:00Z', favorite: '2026-02-01T00:00:00Z', mentor: 1 },
+    ];
+    for (const [index, fixture] of fixtures.entries()) {
+      const inserted = await db.prepare(
+        `INSERT INTO users (email, password_hash, name, role, approval_status, created_at)
+         VALUES (?, ?, ?, 'director', 'approved', ?) RETURNING id`
+      ).run('sorting-' + index + '@test.invalid', 'sorting-fixture-not-a-login-hash', prefix + ' ' + fixture.suffix, fixture.created);
+      const id = Number(inserted.lastInsertRowid);
+      ids.push(id);
+      await db.prepare('INSERT INTO profiles (user_id, is_mentor) VALUES (?, ?)').run(id, fixture.mentor);
+      await db.prepare('INSERT INTO director_favorites (user_id, director_id, created_at) VALUES (?, ?, ?)')
+        .run(admin.id, id, fixture.favorite);
+    }
+  });
+
+  afterAll(async () => {
+    for (const id of ids) await db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  });
+
+  function sortedGet(path, params = {}) {
+    const query = new URLSearchParams({ q: prefix, ...params });
+    return apiGet(path + '?' + query).set('Authorization', `Bearer ${adminToken}`);
+  }
+
+  it('sorts all directors alphabetically by default and when explicitly selected', async () => {
+    for (const params of [{}, { sort: 'name' }]) {
+      const result = await sortedGet('/api/directors', params);
+      expect(result.status).toBe(200);
+      expect(result.body.directors.map((director) => Number(director.id))).toEqual(ids);
+    }
+  });
+
+  it('sorts recent accounts before pagination and uses IDs to resolve equal creation dates', async () => {
+    const first = await sortedGet('/api/directors', { sort: 'recent', limit: '2', page: '1' });
+    const second = await sortedGet('/api/directors', { sort: 'recent', limit: '2', page: '2' });
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.body.pagination.total).toBe(3);
+    expect(first.body.directors.map((director) => Number(director.id))).toEqual([ids[2], ids[1]]);
+    expect(second.body.directors.map((director) => Number(director.id))).toEqual([ids[0]]);
+  });
+
+  it('sorts mentors while preserving the search and mentor filters', async () => {
+    const alphabetical = await sortedGet('/api/directors/mentors', { sort: 'name' });
+    const recent = await sortedGet('/api/directors/mentors', { sort: 'recent' });
+    expect(alphabetical.status).toBe(200);
+    expect(recent.status).toBe(200);
+    expect(alphabetical.body.mentors.map((director) => Number(director.id))).toEqual([ids[0], ids[2]]);
+    expect(recent.body.mentors.map((director) => Number(director.id))).toEqual([ids[2], ids[0]]);
+  });
+
+  it('falls back to alphabetical order for an unknown sort value', async () => {
+    const result = await sortedGet('/api/directors', { sort: 'not-a-sort' });
+    expect(result.status).toBe(200);
+    expect(result.body.directors.map((director) => Number(director.id))).toEqual(ids);
+  });
+
+  it('uses the date added to favorites rather than account creation for recent favorites', async () => {
+    const alphabetical = await sortedGet('/api/directors/favorites', { sort: 'name' });
+    const recent = await sortedGet('/api/directors/favorites', { sort: 'recent' });
+    expect(alphabetical.status).toBe(200);
+    expect(recent.status).toBe(200);
+    const fixtureIds = (result) => result.body.favorites.map((director) => Number(director.id)).filter((id) => ids.includes(id));
+    expect(fixtureIds(alphabetical)).toEqual(ids);
+    expect(fixtureIds(recent)).toEqual([ids[1], ids[2], ids[0]]);
+  });
+});
+
 describe('Events', () => {
   it('POST /api/events — создаёт мероприятие', async () => {
     const res = await apiPost('/api/events').set('Authorization', `Bearer ${token}`).send({

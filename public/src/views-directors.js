@@ -10,11 +10,11 @@ export function renderDirectorsView() {
     '<button class="director-segment" data-segment="ai">AI</button>' +
     '</div>' +
     '<div class="directors-hint" id="directorsHint"></div>' +
-    '<div class="favorites-toolbar" id="favoritesToolbar" hidden>' +
-    '<label for="favoritesSortSelect" class="favorites-toolbar__label">Сортировка:</label>' +
-    '<select id="favoritesSortSelect" class="favorites-toolbar__select">' +
-    '<option value="recent">Недавно добавленные</option>' +
+    '<div class="directors-sort-toolbar" id="directorsSortToolbar">' +
+    '<label for="directorsSortSelect" class="directors-sort-toolbar__label">Сортировка:</label>' +
+    '<select id="directorsSortSelect" class="directors-sort-toolbar__select">' +
     '<option value="name">По алфавиту</option>' +
+    '<option value="recent">Недавно добавленные</option>' +
     '</select>' +
     '</div>' +
     '<div class="search-container" id="directorSearchContainer"><input type="text" id="directorSearchInput" class="search-input" placeholder="Поиск по имени, школе..."></div>' +

@@ -7,6 +7,7 @@ export var APPSTATE = (function () {
       totalPages: 1,
       searchTimer: null,
       segment: 'all',
+      sort: 'name',
       favoritesSort: 'recent',
     },
     events: {
@@ -53,6 +54,10 @@ export var APPSTATE = (function () {
     state.directors.favoritesSort = sort;
   }
 
+  function setDirectorsSort(sort) {
+    state.directors.sort = sort === 'recent' ? 'recent' : 'name';
+  }
+
   function setDirectorsSearchTimer(timerId) {
     state.directors.searchTimer = timerId || null;
   }
@@ -75,6 +80,7 @@ export var APPSTATE = (function () {
     setDirectorsSearchTerm: setDirectorsSearchTerm,
     setDirectorsSegment: setDirectorsSegment,
     setDirectorsFavoritesSort: setDirectorsFavoritesSort,
+    setDirectorsSort: setDirectorsSort,
     setDirectorsSearchTimer: setDirectorsSearchTimer,
     getEvents: getEvents,
     setEventsCache: setEventsCache,

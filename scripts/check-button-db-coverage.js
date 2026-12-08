@@ -54,6 +54,7 @@ const controls = [
   { id: 'editSchoolBtn', apiMethod: null, kind: 'local' },
   { id: 'createEventBtn', apiMethod: 'createEvent', kind: 'db' },
   { id: 'loadMoreBtn', apiMethod: 'getDirectors', kind: 'db' },
+  { id: 'directorsToTopBtn', apiMethod: null, kind: 'local' },
   { id: 'closeCalDetail', apiMethod: null, kind: 'local' },
   { id: 'registrationSubmitBtn', apiMethod: 'registerForEvent', kind: 'db' },
   { id: 'eventEditSubmitBtn', apiMethod: 'updateEvent', kind: 'db' },
