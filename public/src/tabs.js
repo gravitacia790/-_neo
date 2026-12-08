@@ -7,6 +7,7 @@ import { updateProfileRatingDisplay } from './profile-ui.js';
 import { isAdmin } from './utils.js';
 import { renderExpertView } from './views-expert.js';
 import { renderDevelopmentView } from './views-development.js';
+import { scrollDirectorsToTop, syncDirectorsScrollButton } from './directors-scroll.js';
 let switchTabRef = null;
 export function switchAppTab(tabId, options) {
   if (typeof switchTabRef === 'function') return switchTabRef(tabId, options);
@@ -213,6 +214,7 @@ export function initTabs() {
   function syncShellState(tabId) {
     if (!mainContent) return;
     mainContent.setAttribute('data-active-tab', tabId);
+    syncDirectorsScrollButton();
   }
 
   function renderTabContent(tabId) {
@@ -227,6 +229,7 @@ export function initTabs() {
     var trackHistory = opts.trackHistory !== false;
     if (activeTabId === tabId) {
       closeMoreMenus();
+      if (tabId === 'directors' && opts.scrollToTop) scrollDirectorsToTop();
       if (opts.forceRender) renderTabContent(tabId);
       return;
     }
@@ -269,7 +272,7 @@ export function initTabs() {
     var tabId = btn.getAttribute('data-tab');
     if (tabId) {
       btn.addEventListener('click', function () {
-        switchTab(tabId);
+        switchTab(tabId, { scrollToTop: true });
       });
     }
   });
@@ -287,7 +290,7 @@ export function initTabs() {
     var tabId = btn.getAttribute('data-tab');
     if (tabId) {
       btn.addEventListener('click', function () {
-        switchTab(tabId);
+        switchTab(tabId, { scrollToTop: true });
       });
     }
   });

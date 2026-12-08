@@ -5,6 +5,7 @@ import { bindDirectorActions } from './directors-actions.js';
 import { renderDirectorCard, renderDirectorsState } from './directors-ui.js';
 import { html, setHtml } from './html.js';
 import { renderAiAssistant } from './ai-assistant.js';
+import { syncDirectorsScrollButton } from './directors-scroll.js';
 export var DIRECTOR_SEGMENT_KEY = 'directors.segment';
 export var DIRECTOR_FAVORITES_SORT_KEY = 'directors.favorites.sort';
 export var directorsState = APPSTATE.getDirectors();
@@ -50,6 +51,7 @@ function setAiPageMode(isAi) {
   var list = document.getElementById('directorsList');
   if (page) page.classList.toggle('ai-page', !!isAi);
   if (list) list.classList.toggle('ai-directors-mode', !!isAi);
+  syncDirectorsScrollButton();
 }
 
 export function renderDirectors(append) {

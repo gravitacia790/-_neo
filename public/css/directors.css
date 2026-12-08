@@ -1,5 +1,56 @@
 /* Directors domain styles */
 
+.directors-to-top {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: 24px;
+  z-index: 230;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid var(--crimson);
+  border-radius: 999px;
+  background: var(--crimson);
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(137, 33, 42, 0.2);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.directors-to-top svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.directors-to-top:hover {
+  background: var(--crimson-dark);
+}
+
+.directors-to-top:focus-visible {
+  outline: 3px solid var(--crimson);
+  outline-offset: 4px;
+}
+
+.directors-to-top[hidden],
+body.nav-sheet-open .directors-to-top,
+body.keyboard-open .directors-to-top {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .directors-to-top {
+    bottom: calc(104px + env(safe-area-inset-bottom));
+  }
+}
+
 .directors-grid {
   display: flex;
   flex-direction: column;
