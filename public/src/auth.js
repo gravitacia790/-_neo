@@ -5,6 +5,7 @@ import { NOTIF } from './notifications.js';
 import { feedbackDialog, notify, showModal } from './utils.js';
 import { html as h } from './html.js';
 import { WS } from './ws.js';
+import { disconnectPushClient } from './push-client.js';
 export function clearFieldErrors(modal) {
   modal.querySelectorAll('.field-error').forEach(function (el) {
     el.classList.remove('field-error');
@@ -206,7 +207,7 @@ export function logout() {
     clearTimeout(directorsState.searchTimer);
     APPSTATE.setDirectorsSearchTimer(null);
   }
-  API.logout()
+  disconnectPushClient().catch(function () {}).then(function () { return API.logout(); })
     .catch(function () {})
     .then(function () {
       API.clearUser();

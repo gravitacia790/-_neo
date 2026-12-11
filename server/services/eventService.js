@@ -118,7 +118,7 @@ async function createEvent(user, data) {
       type: 'event_created',
       title: 'Новое мероприятие',
       body: `Создано мероприятие "${data.title}"`,
-      url: '/',
+      url: '/#events',
       tag: `event_created:${row.id}`,
     }
   );
@@ -178,7 +178,7 @@ async function registerForEvent(user, eventId, data) {
       type: 'event_registered',
       title: 'Новый участник',
       body: `${data.employeeName} зарегистрирован на "${result.ev.title}"`,
-      url: '/',
+      url: '/#events',
       tag: `event_registered:${result.ev.id}`,
     });
   }
@@ -245,7 +245,7 @@ async function deleteEvent(user, eventId) {
       type: 'event_deleted',
       title: 'Мероприятие удалено',
       body: `Мероприятие "${ev.title}" удалено`,
-      url: '/',
+      url: '/#events',
       tag: `event_deleted:${ev.id}`,
     }
   );

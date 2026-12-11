@@ -16,6 +16,7 @@ self.addEventListener('push', function (event) {
   var title = payload.title || 'Гравитация';
   var options = {
     body: payload.body || '',
+    icon: '/icons/icon-192.png',
     tag: payload.tag || 'gravitacia-generic',
     data: {
       url: payload.url || '/',
@@ -27,17 +28,17 @@ self.addEventListener('push', function (event) {
 
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
-  var targetUrl = (event.notification && event.notification.data && event.notification.data.url) || '/';
+  var targetUrl = new URL((event.notification && event.notification.data && event.notification.data.url) || '/', self.location.origin);
+  if (targetUrl.origin !== self.location.origin) targetUrl = new URL('/', self.location.origin);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clients) {
       for (var i = 0; i < clients.length; i++) {
         var c = clients[i];
-        if (c.url && c.url.indexOf(self.location.origin) === 0) {
-          c.focus();
-          return c.navigate(targetUrl);
+        if (c.url && new URL(c.url).origin === self.location.origin) {
+          return c.navigate(targetUrl.href).then(function (client) { return (client || c).focus(); });
         }
       }
-      return self.clients.openWindow(targetUrl);
+      return self.clients.openWindow(targetUrl.href);
     })
   );
 });

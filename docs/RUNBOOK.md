@@ -290,6 +290,23 @@ Password reset (self-service, OTP):
 - the `forgot-password`/`reset-password` endpoints are rate-limited (5 / 15 min);
 - if the user has linked MAX (see below), the code is also delivered to MAX.
 
+### Phone push notifications
+
+Contact requests and decisions create a persistent notification and send Web Push to the recipient's subscribed devices. Event creation, registration and deletion also send Web Push. WebSocket notifications alone cannot reach a phone when the website is closed.
+
+Configure all three `VAPID_*` variables in the server's environment (`/etc/gravitacia/app.env` on the VPS), then restart the application. Generate a key pair once with `npx web-push generate-vapid-keys`; keep the private key secret and preserve the same pair across deployments. Set `VAPID_SUBJECT` to a real `mailto:` contact or HTTPS URL. Local `.env` settings do not configure the VPS.
+
+The server operator can also run `sudo node scripts/deploy/configure-push.js --env-file /etc/gravitacia/app.env` from the release directory, then restart `gravitacia.service`. This helper uses `APP_URL` as the contact URL by default (or accepts `--subject mailto:admin@example.ru`), saves a protected backup before changes, preserves existing valid keys and prints no secrets. Repeating the command does not rotate the key pair. It refuses mismatched keys or a missing private key when a public key already exists.
+
+1. Check `GET /api/push/config`: `enabled` must be `true`. This endpoint exposes only the public key. If false, verify the three variables and logs for `push.invalid_configuration`.
+2. Use the HTTPS website. Log in and open the bell or Profile → «Уведомления на телефон». Tap «Включить уведомления» and accept the browser's permission prompt. The status confirms when this device's subscription has been saved.
+3. On iPhone/iPad (iOS/iPadOS 16.4+), add the site to the Home Screen using Safari's Share menu, launch it from the icon, then enable notifications inside the app. A normal browser tab does not support this flow. See [WebKit's Web Push requirements](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
+4. If permission is denied, enable it in the browser/phone settings and tap «Проверить подключение». Check OS notification settings and Focus/Do Not Disturb when testing lock-screen display.
+5. From a second director account, request a hidden phone number. Close the recipient's app and verify a phone notification arrives. Tapping it opens the bell with approval controls. Approving sends a response to the requesting director without putting the private number in the push body.
+6. Create an event and register a participant from another account. Verify event pushes open the Events tab. Test Android and an installed iPhone app separately on actual devices.
+
+Expired subscriptions (HTTP 404/410) are removed. Other delivery failures are logged as `push.delivery_failed` with status/code, without contact details or device endpoints. The next app entry or «Проверить подключение» retries subscription registration. Logging out removes this device's subscription; other devices remain subscribed. Automated tests simulate push-provider acceptance; they do not verify delivery by a phone's operating system.
+
 MAX messenger integration (account linking + code/notification delivery):
 
 - enable by setting `MAX_BOT_TOKEN`, `MAX_BOT_NAME`, `MAX_WEBHOOK_SECRET` (and optionally `MAX_API_BASE`, default `https://platform-api.max.ru`);

@@ -42,6 +42,12 @@ export var NOTIF = (function () {
     OVERLAY.toggle(SHELLDOM.byId('notifBell'), SHELLDOM.byId('notifDropdown'), false);
   }
 
+  function openDropdown() {
+    dropdownVisible = true;
+    OVERLAY.toggle(SHELLDOM.byId('notifBell'), SHELLDOM.byId('notifDropdown'), true);
+    loadList();
+  }
+
   function renderNotificationItem(n) {
     var actions = '';
     if (n.type === 'phone_visibility_request' && n.entity_id) {
@@ -109,6 +115,7 @@ export var NOTIF = (function () {
     var title = data.title || '';
     var msg = data.message || '';
     notify(title + (msg ? ': ' + msg : ''));
+    if (dropdownVisible) loadList();
     if (data.type === 'event_created' || data.type === 'event_registered' || data.type === 'event_deleted') {
       var eventsPanel = document.getElementById('events');
       if (eventsPanel && eventsPanel.classList.contains('active')) {
@@ -121,8 +128,16 @@ export var NOTIF = (function () {
     }
   }
 
+  function refresh() {
+    if (!API.isAuthed()) return;
+    if (dropdownVisible) { loadList(); return; }
+    API.getNotifications().then(function (resp) {
+      setUnread(resp && typeof resp.unread === 'number' ? resp.unread : 0);
+    }).catch(function () {});
+  }
+
   function init() {
-    if (initialized) return;
+    if (initialized) { refresh(); return; }
     initialized = true;
     updateBadge();
     var bell = SHELLDOM.byId('notifBell');
@@ -137,6 +152,10 @@ export var NOTIF = (function () {
     OVERLAY.closeOnOutside(SHELLDOM.byId('notifDropdown'), bell, function () { return dropdownVisible; }, closeDropdown);
     OVERLAY.closeOnEscape(closeDropdown);
     WS.onNotification = onNewNotification;
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') refresh();
+    });
 
     var markAllBtn = document.getElementById('notifMarkAllRead');
     if (markAllBtn) {
@@ -150,5 +169,5 @@ export var NOTIF = (function () {
     }
   }
 
-  return { init: init, updateBadge: updateBadge, loadList: loadList, closeDropdown: closeDropdown };
+  return { init: init, updateBadge: updateBadge, loadList: loadList, openDropdown: openDropdown, closeDropdown: closeDropdown };
 })();

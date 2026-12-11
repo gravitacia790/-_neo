@@ -360,12 +360,7 @@ export function initTabs() {
 
 export function initPWA() {
   if ('serviceWorker' in navigator) {
-    var swCode =
-      "self.addEventListener('install', function(e) { self.skipWaiting(); });" +
-      "self.addEventListener('activate', function(e) { self.clients.claim(); });" +
-      "self.addEventListener('fetch', function(e) {});";
-    var blob = new Blob([swCode], { type: 'application/javascript' });
-    navigator.serviceWorker.register(URL.createObjectURL(blob)).catch(function (err) {
+    navigator.serviceWorker.register('/sw.js').catch(function (err) {
       console.log('SW setup failed:', err);
     });
   }

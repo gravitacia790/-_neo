@@ -1,4 +1,5 @@
 const { db } = require('./db');
+const logger = require('./logger');
 
 let webPush = null;
 let pushConfigured = false;
@@ -43,7 +44,12 @@ function ensureWebPushConfigured() {
       return false;
     }
   }
-  webPush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+  try {
+    webPush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+  } catch (_) {
+    logger.warn('push.invalid_configuration');
+    return false;
+  }
   pushConfigured = true;
   return true;
 }
@@ -110,12 +116,14 @@ async function sendPushToUser(userId, payload) {
       },
     };
     try {
-      await webPush.sendNotification(subscription, JSON.stringify(payload || {}));
+      await webPush.sendNotification(subscription, JSON.stringify(payload || {}), { timeout: 10000 });
       delivered++;
     } catch (err) {
       const status = err && err.statusCode;
       if (status === 404 || status === 410) {
         await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(row.endpoint);
+      } else {
+        logger.warn('push.delivery_failed', { status: status || null, code: err.code || null });
       }
     }
   }
@@ -161,12 +169,14 @@ async function sendPushToMany(userIds, payload) {
       keys: { p256dh: row.p256dh, auth: row.auth },
     };
     try {
-      await webPush.sendNotification(subscription, JSON.stringify(payload || {}));
+      await webPush.sendNotification(subscription, JSON.stringify(payload || {}), { timeout: 10000 });
       delivered++;
     } catch (err) {
       const status = err && err.statusCode;
       if (status === 404 || status === 410) {
         await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(row.endpoint);
+      } else {
+        logger.warn('push.delivery_failed', { status: status || null, code: err.code || null });
       }
     }
   });

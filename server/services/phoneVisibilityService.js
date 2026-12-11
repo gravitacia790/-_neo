@@ -1,5 +1,6 @@
 const { db } = require('../db');
 const { insertNotification, notifyUser } = require('../ws');
+const { sendPushToUser } = require('../push');
 
 async function createPhoneVisibilityRequest(viewer, targetId) {
   const id = Number(targetId);
@@ -58,6 +59,10 @@ async function createPhoneVisibilityRequest(viewer, targetId) {
     requestId,
     requesterId: viewer.id,
   });
+  await sendPushToUser(target.id, {
+    type: 'phone_visibility_request', title, body: message,
+    url: '/#notifications', tag: `phone_visibility_request:${requestId}`,
+  });
 
   return { ok: true, status: 'pending', requestId };
 }
@@ -104,6 +109,10 @@ async function respondToPhoneVisibilityRequest(viewer, requestId, decision) {
     requestId: request.id,
     targetId: request.target_id,
     status: decision,
+  });
+  await sendPushToUser(request.requester_id, {
+    type: 'phone_visibility_response', title, body: message,
+    url: '/#notifications', tag: `phone_visibility_response:${request.id}`,
   });
 
   return { ok: true, status: decision, requestId: request.id };

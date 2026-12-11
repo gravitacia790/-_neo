@@ -106,7 +106,19 @@ export function showMainApp(options) {
     WS.connect();
     NOTIF.init();
     initPushClient();
+    openNotificationDestination();
   });
+}
+
+export function openNotificationDestination() {
+  if (!API.isAuthed() || document.getElementById('app').getAttribute('data-app-state') !== 'app') return;
+  if (location.hash === '#notifications') NOTIF.openDropdown();
+  else if (location.hash === '#events') {
+    NOTIF.closeDropdown();
+    switchAppTab('events', { trackHistory: false, forceRender: true });
+  }
+  else return;
+  history.replaceState(null, '', location.pathname + location.search);
 }
 
 export function ensureActiveTabFallback() {
@@ -299,6 +311,7 @@ export function initApp() {
   showIntro();
   renderStaticViews();
   initStaticViewBindings();
+  window.addEventListener('hashchange', openNotificationDestination);
 
   document.getElementById('loginBtn').onclick = showLoginModal;
   document.getElementById('logoutBtn').onclick = logout;
