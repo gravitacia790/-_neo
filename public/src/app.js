@@ -3,6 +3,7 @@ import { logout, showLoginModal } from './auth.js';
 import { bindDirectorSearch } from './directors-actions.js';
 import { bindDirectorSegments, bindDirectorsSort, resetDirectorsEntryState } from './directors.js';
 import { bindCreateEvent } from './events-actions.js';
+import { queueEventDestination } from './events.js';
 import { NOTIF } from './notifications.js';
 import { loadUserDataIntoForms } from './profile-loader.js';
 import { initPushClient } from './push-client.js';
@@ -112,9 +113,11 @@ export function showMainApp(options) {
 
 export function openNotificationDestination() {
   if (!API.isAuthed() || document.getElementById('app').getAttribute('data-app-state') !== 'app') return;
+  var eventLink = location.hash.match(/^#events\/([1-9]\d*)(\/register)?$/);
   if (location.hash === '#notifications') NOTIF.openDropdown();
-  else if (location.hash === '#events') {
+  else if (location.hash === '#events' || eventLink) {
     NOTIF.closeDropdown();
+    if (eventLink && Number.isSafeInteger(Number(eventLink[1]))) queueEventDestination(eventLink[1], !!eventLink[2]);
     switchAppTab('events', { trackHistory: false, forceRender: true });
   }
   else return;

@@ -46,7 +46,7 @@ export function showDirectorDetail(director) {
   var notSpecified = html`<div class="info-text">Не указано</div>`;
   var strengths = (director.strengthsDetailed || []).map(function (s) {
     var value = s.val != null ? s.val : s.value;
-    return html`<div class="strength-row"><span class="strength-name">${s.name}</span><div class="strength-bar"><div class="strength-fill" style="width: ${(value / 10) * 100}%;"></div></div><span class="strength-value">${value}</span></div>`;
+    return html`<div class="strength-row"><span class="strength-name">${s.name}</span><div class="strength-bar" aria-hidden="true"><div class="strength-fill" style="width: ${(value / 10) * 100}%;"></div></div><span class="strength-value">${value}/10</span></div>`;
   });
   var skills = (director.skillsDetailed || []).map(function (s) {
     return html`<div class="skill-item-compact"><span>${s.name}</span><span class="skill-level">${s.level}</span></div>`;
@@ -71,7 +71,7 @@ export function showDirectorDetail(director) {
       }</div></div></div>
       <div class="info-section"><h3>🤝 Могу быть полезен</h3><div class="info-text">${nl2br(director.useful || 'Не указано')}</div></div>
       <div class="info-section"><h3>💡 Хочу узнать / интересует</h3><div class="info-text">${nl2br(director.wantToKnow || 'Не указано')}</div></div>
-      <div class="info-section"><h3>⭐ Сильные стороны (оценка 1–10)</h3>${strengths.length ? strengths : notSpecified}</div>
+      <div class="info-section"><h3>⭐ Сильные стороны</h3><p class="strengths-caption">Самооценка по шкале от 1 до 10</p>${strengths.length ? strengths : notSpecified}</div>
       <div class="info-section"><h3>🧠 Профессиональные навыки</h3>${skills.length ? skills : notSpecified}</div>
       <div class="info-section"><h3>🏆 Уникальный опыт и достижения</h3><div class="info-text">${nl2br(director.uniqueExperience || 'Не указано')}</div></div>
       <div class="info-section"><h3>🎯 Личные интересы и увлечения</h3><div class="interests-line">${interests.length ? interests : notSpecified}</div></div>

@@ -613,28 +613,38 @@ body.keyboard-open .directors-to-top {
 }
 
 .strength-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4rem;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-  flex-wrap: wrap;
-  gap: 8px;
+  margin-bottom: 18px;
+  gap: 8px 12px;
 }
 
-.strength-name {
+.strength-row:last-child {
+  margin-bottom: 0;
+}
+
+.info-section .strengths-caption {
+  margin: 4px 0 16px;
+}
+
+.strength-row .strength-name {
+  grid-column: 1 / -1;
+  min-width: 0;
   font-weight: 600;
-  min-width: 120px;
   color: var(--text-primary);
   font-size: 0.85rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .strength-bar {
-  flex: 1;
   height: 6px;
   background: var(--border-faint);
   border-radius: 10px;
   overflow: hidden;
-  min-width: 60px;
+  min-width: 0;
 }
 
 .strength-fill {
@@ -647,7 +657,8 @@ body.keyboard-open .directors-to-top {
 .strength-value {
   font-size: 0.75rem;
   font-weight: 700;
-  min-width: 28px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   text-align: right;
   color: var(--crimson);
 }

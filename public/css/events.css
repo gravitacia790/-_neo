@@ -26,6 +26,19 @@
   color: var(--charcoal);
 }
 
+.event-card--target {
+  outline: 2px solid var(--crimson);
+  outline-offset: 2px;
+  scroll-margin-top: 16px;
+}
+
+.registration-event-title {
+  margin-bottom: 12px;
+  color: var(--text-primary);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 .event-card .date {
   font-size: 0.8rem;
   color: var(--crimson);

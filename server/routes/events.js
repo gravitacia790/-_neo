@@ -2,7 +2,7 @@ const express = require('express');
 const { z } = require('zod');
 const authRequired = require('../middleware/authRequired');
 const { safe } = require('../middleware/safe');
-const { cancelEventRegistration, createEvent, deleteEvent, listEvents, registerForEvent, updateEvent } = require('../services/eventService');
+const { cancelEventRegistration, createEvent, deleteEvent, getEventById, listEvents, registerForEvent, updateEvent } = require('../services/eventService');
 
 const router = express.Router();
 
@@ -40,6 +40,14 @@ router.get(
     res.json(await listEvents(req.user, page, limit));
   })
 );
+
+router.get('/:id', authRequired, safe('events')(async (req, res) => {
+  const parsed = eventIdSchema.safeParse(req.params.id);
+  if (!parsed.success) return res.status(400).json({ error: 'Некорректный ID мероприятия' });
+  const result = await getEventById(req.user, parsed.data);
+  if (result.error) return res.status(result.status).json({ error: result.error });
+  res.json(result);
+}));
 
 router.post(
   '/',

@@ -62,9 +62,9 @@
                 <div class="notif-dropdown" id="notifDropdown" hidden>
                     <div class="notif-header">
                         <span>Уведомления</span>
-                        <button id="notifMarkAllRead" class="notif-header-action">Прочитать всё</button>
+                        <div class="notif-header-actions"><button id="notifMarkAllRead" class="notif-header-action">Прочитать всё</button><button id="notifDeleteRead" class="notif-header-action" disabled>Удалить прочитанные</button></div>
                     </div>
-                    <div class="push-settings"><p class="form-hint" data-push-status role="status">Проверяем уведомления…</p><button type="button" class="add-btn" data-enable-push disabled>Включить уведомления</button></div>
+                    <div class="push-settings"><p class="form-hint">Получайте запросы на открытие телефона и уведомления о мероприятиях.</p><p class="form-hint" data-push-status role="status">Проверяем доступность уведомлений…</p><button type="button" class="add-btn" data-enable-push hidden>Включить уведомления</button></div>
                     <div class="notif-list" id="notifList"></div>
                 </div>
             </div>

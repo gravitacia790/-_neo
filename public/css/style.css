@@ -1295,7 +1295,7 @@ body.nav-sheet-open {
   letter-spacing: 0.2px;
 }
 
-.form-group input,
+.form-group input:not([type='checkbox']):not([type='radio']),
 .form-group textarea,
 .form-group select {
   width: 100%;
@@ -1311,7 +1311,7 @@ body.nav-sheet-open {
   box-shadow: var(--premium-ring), var(--shadow-sm);
 }
 
-.form-group input:focus,
+.form-group input:not([type='checkbox']):not([type='radio']):focus,
 .form-group textarea:focus,
 .form-group select:focus {
   border-color: var(--crimson);
@@ -1381,6 +1381,12 @@ body.nav-sheet-open {
   transition: all 0.2s ease;
   flex-shrink: 0;
   margin: 2px 0 0;
+  padding: 0;
+}
+
+.checkbox-label input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--crimson);
+  outline-offset: 3px;
 }
 
 .checkbox-label input[type='checkbox']:checked {
@@ -1405,10 +1411,46 @@ body.nav-sheet-open {
 }
 
 .form-hint {
-  margin: -8px 0 14px 32px;
+  margin: 8px 0 0;
   color: var(--text-muted);
   font-size: 0.78rem;
   line-height: 1.4;
+}
+
+.profile-contact-privacy {
+  margin-top: 12px;
+}
+
+.profile-contact-privacy .checkbox-label {
+  gap: 10px;
+  margin-bottom: 0;
+}
+
+.profile-contact-privacy .form-hint {
+  margin: 6px 0 0 30px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.profile-push-settings {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.profile-push-settings .section-label,
+.profile-push-settings .form-hint,
+.profile-push-settings .add-btn {
+  margin: 0;
+}
+
+.profile-push-settings .form-hint {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.profile-push-settings .add-btn {
+  border-style: solid;
 }
 
 .notif-actions {

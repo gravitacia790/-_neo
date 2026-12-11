@@ -23,7 +23,7 @@ beforeEach(() => {
   navigator = { userAgent: 'Android', serviceWorker: { register: vi.fn().mockResolvedValue(registration), ready: Promise.resolve(registration), getRegistration: vi.fn().mockResolvedValue(registration) } };
   client = vm.createContext({
     API: api, window, navigator, Notification: notification, Uint8Array, atob,
-    document: { querySelectorAll: (selector) => selector === '[data-push-status]' ? [status] : [button] },
+    document: { querySelectorAll: (selector) => selector === '[data-push-status]' ? [status] : [button], addEventListener: vi.fn() },
   });
   vm.runInContext(source, client);
 });
@@ -37,7 +37,8 @@ describe('mobile push subscription', () => {
     expect(notification.requestPermission).toHaveBeenCalledOnce();
     await pending;
     expect(api.subscribePush).toHaveBeenCalledOnce();
-    expect(status.textContent).toContain('подключены');
+    expect(status.textContent).toBe('Уведомления включены на этом устройстве.');
+    expect(button.hidden).toBe(true);
   });
 
   it('waits until the service worker is active before subscribing', async () => {
@@ -52,6 +53,30 @@ describe('mobile push subscription', () => {
     expect(registration.pushManager.subscribe).toHaveBeenCalledOnce();
   });
 
+  it('shows success only after the server has saved the device subscription', async () => {
+    notification.permission = 'granted';
+    let save;
+    api.subscribePush.mockImplementation(() => new Promise((resolve) => { save = resolve; }));
+    const pending = client.initPushClient();
+    await vi.waitFor(() => expect(api.subscribePush).toHaveBeenCalledOnce());
+    expect(status.textContent).not.toContain('включены');
+    expect(button.hidden).toBe(true);
+    save({ ok: true });
+    await pending;
+    expect(status.textContent).toBe('Уведомления включены на этом устройстве.');
+    expect(button.hidden).toBe(true);
+  });
+
+  it('keeps the enable action available if the permission prompt was dismissed', async () => {
+    notification.requestPermission.mockResolvedValue('default');
+    await client.initPushClient();
+    await client.enablePushNotifications();
+    expect(status.textContent).toContain('Разрешение не получено');
+    expect(button.hidden).toBe(false);
+    expect(button.textContent).toBe('Включить уведомления');
+    expect(api.subscribePush).not.toHaveBeenCalled();
+  });
+
   it('retries after a temporary save failure and reuses the browser subscription', async () => {
     notification.permission = 'granted';
     registration.pushManager.getSubscription.mockResolvedValue(subscription);
@@ -61,13 +86,15 @@ describe('mobile push subscription', () => {
     await client.initPushClient();
     expect(api.subscribePush).toHaveBeenCalledTimes(2);
     expect(registration.pushManager.subscribe).not.toHaveBeenCalled();
-    expect(status.textContent).toContain('подключены');
+    expect(status.textContent).toBe('Уведомления включены на этом устройстве.');
+    expect(button.hidden).toBe(true);
   });
 
   it('does not prompt when push is disabled on the server', async () => {
     api.getPushConfig.mockResolvedValue({ enabled: false });
     await client.initPushClient();
     expect(status.textContent).toContain('не настроены на сервере');
+    expect(button.hidden).toBe(true);
     expect(notification.requestPermission).not.toHaveBeenCalled();
     expect(navigator.serviceWorker.register).not.toHaveBeenCalled();
   });
@@ -76,7 +103,21 @@ describe('mobile push subscription', () => {
     notification.permission = 'denied';
     await client.initPushClient();
     expect(status.textContent).toContain('настройках');
+    expect(status.textContent).toContain('вернитесь в профиль');
+    expect(button.hidden).toBe(true);
     await client.enablePushNotifications();
+    expect(notification.requestPermission).not.toHaveBeenCalled();
+  });
+
+  it('updates the status after returning from the phone permission settings', async () => {
+    notification.permission = 'denied';
+    await client.initPushClient();
+    const onVisible = client.document.addEventListener.mock.calls.find(([type]) => type === 'visibilitychange')[1];
+    notification.permission = 'granted';
+    client.document.visibilityState = 'visible';
+    onVisible();
+    await vi.waitFor(() => expect(status.textContent).toBe('Уведомления включены на этом устройстве.'));
+    expect(button.hidden).toBe(true);
     expect(notification.requestPermission).not.toHaveBeenCalled();
   });
 

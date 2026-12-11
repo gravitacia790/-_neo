@@ -257,15 +257,15 @@ async function insertNotificationsForUsers(userIds, type, title, message) {
   return result.rowCount;
 }
 
-async function broadcastAndInsert(eventType, title, message, excludeUserId) {
+async function broadcastAndInsert(eventType, title, message, excludeUserId, entityId) {
   const exclude = excludeUserId || 0;
   await db
     .prepare(
-      `INSERT INTO notifications (user_id, type, title, message)
-     SELECT id, ?, ?, ? FROM users WHERE id != ?`
+      `INSERT INTO notifications (user_id, type, title, message, entity_id)
+     SELECT id, ?, ?, ?, CAST(? AS BIGINT) FROM users WHERE id != ?`
     )
-    .run(eventType, title, message, exclude);
-  broadcast({ type: eventType, title, message, timestamp: new Date().toISOString() });
+    .run(eventType, title, message, entityId || null, exclude);
+  broadcast({ type: eventType, title, message, entityId: entityId || null, timestamp: new Date().toISOString() });
 }
 
 module.exports = {

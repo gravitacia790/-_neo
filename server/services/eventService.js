@@ -25,13 +25,15 @@ function serializeRegistration(row, viewer, event) {
   };
 }
 
-async function listEvents(viewer, page, limit) {
+async function listEvents(viewer, page, limit, eventId) {
   const offset = (page - 1) * limit;
-  const totalRow = await db.prepare("SELECT COUNT(*) AS c FROM events WHERE deleted_at IS NULL AND status = 'published'").get();
+  const filter = "deleted_at IS NULL AND status = 'published'" + (eventId ? ' AND id = ?' : '');
+  const params = eventId ? [eventId] : [];
+  const totalRow = await db.prepare('SELECT COUNT(*) AS c FROM events WHERE ' + filter).get(...params);
   const total = Number(totalRow.c);
   const events = await db
-    .prepare("SELECT * FROM events WHERE deleted_at IS NULL AND status = 'published' ORDER BY created_at DESC LIMIT ? OFFSET ?")
-    .all(limit, offset);
+    .prepare('SELECT * FROM events WHERE ' + filter + ' ORDER BY created_at DESC LIMIT ? OFFSET ?')
+    .all(...params, limit, offset);
   if (!events.length) return { events: [], pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 
   const eventIds = events.map((e) => e.id);
@@ -108,7 +110,7 @@ async function createEvent(user, data) {
   await addActivity(user.id, 'create_event', `Создал мероприятие "${data.title}"`, 10);
   if (data.isSpeaker) await addActivity(user.id, 'speaker', `Выступил спикером на "${data.title}"`, 15);
   const row = await db.prepare('SELECT * FROM events WHERE id = ?').get(info.lastInsertRowid);
-  await broadcastAndInsert('event_created', 'Новое мероприятие', `Создано мероприятие "${data.title}"`);
+  await broadcastAndInsert('event_created', 'Новое мероприятие', `Создано мероприятие "${data.title}"`, null, row.id);
   const recipients = await db
     .prepare("SELECT id FROM users WHERE role = 'admin' OR approval_status = 'approved'")
     .all();
@@ -118,7 +120,7 @@ async function createEvent(user, data) {
       type: 'event_created',
       title: 'Новое мероприятие',
       body: `Создано мероприятие "${data.title}"`,
-      url: '/#events',
+      url: `/#events/${row.id}/register`,
       tag: `event_created:${row.id}`,
     }
   );
@@ -170,7 +172,8 @@ async function registerForEvent(user, eventId, data) {
     result.ev.creator_id,
     'event_registered',
     'Новый участник',
-    `${data.employeeName} зарегистрирован на "${result.ev.title}"`
+    `${data.employeeName} зарегистрирован на "${result.ev.title}"`,
+    result.ev.id
   );
   if (result.ev.creator_id !== user.id) {
     notifyUser(result.ev.creator_id, 'event_registered', { eventId: result.ev.id, employeeName: data.employeeName, registeredBy: user.name });
@@ -178,7 +181,7 @@ async function registerForEvent(user, eventId, data) {
       type: 'event_registered',
       title: 'Новый участник',
       body: `${data.employeeName} зарегистрирован на "${result.ev.title}"`,
-      url: '/#events',
+      url: `/#events/${result.ev.id}`,
       tag: `event_registered:${result.ev.id}`,
     });
   }
@@ -233,7 +236,7 @@ async function deleteEvent(user, eventId) {
   if (!ev) return { error: 'Не найдено', status: 404 };
   if (ev.creator_id !== user.id && user.role !== 'admin') return { error: 'Удалять можно только свои мероприятия', status: 403 };
   await db.prepare('UPDATE events SET deleted_at = NOW() WHERE id = ?').run(ev.id);
-  await broadcastAndInsert('event_deleted', 'Мероприятие удалено', `Мероприятие "${ev.title}" удалено`, ev.creator_id);
+  await broadcastAndInsert('event_deleted', 'Мероприятие удалено', `Мероприятие "${ev.title}" удалено`, ev.creator_id, ev.id);
   const recipients = await db
     .prepare(
       "SELECT id FROM users WHERE id != ? AND (role = 'admin' OR approval_status = 'approved')"
@@ -252,4 +255,9 @@ async function deleteEvent(user, eventId) {
   return { ok: true };
 }
 
-module.exports = { cancelEventRegistration, createEvent, deleteEvent, listEvents, registerForEvent, updateEvent };
+async function getEventById(viewer, eventId) {
+  const result = await listEvents(viewer, 1, 1, eventId);
+  return result.events.length ? { event: result.events[0] } : { error: 'Мероприятие недоступно: оно удалено или больше не опубликовано', status: 404 };
+}
+
+module.exports = { cancelEventRegistration, createEvent, deleteEvent, getEventById, listEvents, registerForEvent, updateEvent };

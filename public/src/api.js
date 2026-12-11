@@ -202,6 +202,9 @@ export var API = (function () {
     createEvent: function (data) {
       return request('POST', '/api/events', data);
     },
+    getEvent: function (id) {
+      return request('GET', '/api/events/' + id);
+    },
     registerForEvent: function (id, data) {
       return request('POST', '/api/events/' + id + '/register', data);
     },
@@ -247,6 +250,12 @@ export var API = (function () {
     },
     markAllNotificationsRead: function () {
       return request('PUT', '/api/notifications/read-all');
+    },
+    deleteNotification: function (id) {
+      return request('DELETE', '/api/notifications/' + id);
+    },
+    deleteReadNotifications: function () {
+      return request('DELETE', '/api/notifications/read');
     },
 
     getPushConfig: function () {

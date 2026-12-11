@@ -1,6 +1,6 @@
 import { API } from './api.js';
 import { APPSTATE } from './core-state.js';
-import { renderEvents } from './events.js';
+import { queueEventDestination, renderEvents } from './events.js';
 import { confirmDialog, getMyProfileCache, getMySchoolCache, getUiErrorMessage, notify, showModal } from './utils.js';
 import { html } from './html.js';
 export function deriveRegistrationCity(profile, school) {
@@ -47,7 +47,7 @@ export function openRegistrationModal(options) {
   var defaults = getRegistrationDefaults();
   var modal = showModal(
     'Регистрация на мероприятие',
-    html`<form class="registration-form" id="registrationForm"><p class="modal-hint">Проверьте данные участника. Мы подтянули их из профиля, чтобы организаторы видели контакты и школу.</p><div class="form-group"><label class="form-label">ФИО участника</label><input type="text" id="regParticipantName" value="${defaults.employeeName}"></div><div class="form-group"><label class="form-label">Телефон для связи</label><input type="tel" id="regParticipantPhone" value="${defaults.phone}" placeholder="+7 (999) 999-99-99"></div><div class="form-group"><label class="form-label">Школа</label><input type="text" id="regParticipantSchool" value="${defaults.schoolName}"></div><div class="form-group"><label class="form-label">Город</label><input type="text" id="regParticipantCity" value="${defaults.city}" placeholder="Например: Химки"></div><button class="save-btn" type="submit" id="registrationSubmitBtn">Зарегистрироваться</button></form>`
+    html`<form class="registration-form" id="registrationForm">${options.eventTitle ? html`<p class="registration-event-title">${options.eventTitle}</p>` : ''}<p class="modal-hint">Проверьте данные участника. Мы подтянули их из профиля, чтобы организаторы видели контакты и школу.</p><div class="form-group"><label class="form-label">ФИО участника</label><input type="text" id="regParticipantName" value="${defaults.employeeName}"></div><div class="form-group"><label class="form-label">Телефон для связи</label><input type="tel" id="regParticipantPhone" value="${defaults.phone}" placeholder="+7 (999) 999-99-99"></div><div class="form-group"><label class="form-label">Школа</label><input type="text" id="regParticipantSchool" value="${defaults.schoolName}"></div><div class="form-group"><label class="form-label">Город</label><input type="text" id="regParticipantCity" value="${defaults.city}" placeholder="Например: Химки"></div><button class="save-btn" type="submit" id="registrationSubmitBtn">Зарегистрироваться</button></form>`
   );
   var form = modal.querySelector('#registrationForm');
   var submit = modal.querySelector('#registrationSubmitBtn');
@@ -104,13 +104,15 @@ export function openRegistrationModal(options) {
   });
 }
 
-export function promptAndRegister(eventId) {
+export function promptAndRegister(eventId, eventTitle) {
   openRegistrationModal({
+    eventTitle: eventTitle,
     onSubmit: function (data) {
       return API.registerForEvent(eventId, data);
     },
     successMessage: 'Участник записан',
     onSuccess: function () {
+      queueEventDestination(eventId, false);
       renderEvents();
     },
   });

@@ -9,7 +9,10 @@ function urlBase64ToUint8Array(base64String) {
 }
 
 function showStatus(message, label, disabled) {
-  document.querySelectorAll('[data-push-status]').forEach(function (el) { el.textContent = message; });
+  document.querySelectorAll('[data-push-status]').forEach(function (el) {
+    el.textContent = message;
+    el.hidden = !message;
+  });
   document.querySelectorAll('[data-enable-push]').forEach(function (button) {
     button.hidden = !label;
     button.disabled = !!disabled;
@@ -44,7 +47,7 @@ async function syncSubscription() {
   // A new login must save the device subscription again, even after an earlier failure.
   if (!API.getUser() || API.getUser().id !== user.id) return;
   await API.subscribePush(subscription.toJSON ? subscription.toJSON() : subscription);
-  showStatus('Уведомления подключены на этом устройстве: запросы на открытие телефона и мероприятия.', 'Проверить подключение');
+  showStatus('Уведомления включены на этом устройстве.');
 }
 
 async function preparePush() {
@@ -54,26 +57,26 @@ async function preparePush() {
   if (unsupported) { showStatus(unsupported); return; }
   if (!API.isAuthed()) return;
   PUSH.userId = API.getUser().id;
-  showStatus('Проверяем подключение уведомлений…', 'Подождите…', true);
+  showStatus('Проверяем доступность уведомлений…');
   var cfg = await API.getPushConfig();
   if (!cfg || !cfg.enabled || !cfg.vapidPublicKey) {
-    showStatus('Уведомления на телефон пока не настроены на сервере. Сообщите администратору. Запросы доступны здесь, в колокольчике.', 'Проверить подключение');
+    showStatus('Уведомления на телефон пока не настроены на сервере. Сообщите администратору. Запросы доступны в колокольчике.');
     return;
   }
   await navigator.serviceWorker.register('/sw.js');
   PUSH.registration = await navigator.serviceWorker.ready;
   PUSH.config = cfg;
   if (Notification.permission === 'denied') {
-    showStatus('Уведомления запрещены. Разрешите их для «Гравитации» в настройках браузера или телефона, затем проверьте подключение.', 'Проверить подключение');
+    showStatus('Уведомления запрещены. Разрешите их для «Гравитации» в настройках браузера или телефона, затем вернитесь в профиль.');
   } else if (Notification.permission === 'granted') {
     await syncSubscription();
   } else {
-    showStatus('Включите уведомления, чтобы получать запросы на открытие телефона и новости мероприятий, даже когда сайт закрыт.', 'Включить уведомления');
+    showStatus('', 'Включить уведомления');
   }
 }
 
 function showFailure() {
-  showStatus('Не удалось подключить уведомления. Проверьте интернет и попробуйте ещё раз.', 'Повторить подключение');
+  showStatus('Не удалось подключить уведомления. Проверьте интернет и попробуйте ещё раз.', 'Попробовать снова');
 }
 
 export function enablePushNotifications() {
@@ -82,10 +85,10 @@ export function enablePushNotifications() {
   // Call directly from the button handler, before any network or worker await.
   var permission = Notification.permission === 'granted'
     ? Promise.resolve('granted') : Notification.requestPermission();
-  showStatus('Подключаем уведомления…', 'Подождите…', true);
+  showStatus('Подключаем уведомления…');
   PUSH.pending = permission.then(async function (result) {
     if (result === 'granted') await syncSubscription();
-    else if (result === 'denied') showStatus('Уведомления запрещены. Разрешите их в настройках браузера или телефона.', 'Проверить подключение');
+    else if (result === 'denied') showStatus('Уведомления запрещены. Разрешите их для «Гравитации» в настройках браузера или телефона, затем вернитесь в профиль.');
     else showStatus('Разрешение не получено. Нажмите кнопку и разрешите уведомления.', 'Включить уведомления');
   }).catch(showFailure).finally(function () { PUSH.pending = null; });
   return PUSH.pending;
@@ -98,6 +101,9 @@ export function initPushClient() {
       button.addEventListener('click', enablePushNotifications);
     });
     window.addEventListener('focus', function () { if (API.isAuthed()) initPushClient(); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && API.isAuthed()) initPushClient();
+    });
   }
   if (PUSH.pending) return PUSH.pending;
   PUSH.pending = preparePush().catch(showFailure).finally(function () { PUSH.pending = null; });

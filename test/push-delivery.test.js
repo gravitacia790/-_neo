@@ -61,12 +61,12 @@ it('notifies the requester after approval without disclosing the phone in the pu
 it('sends event announcements and registration pushes to the right devices', async () => {
   const result = await events.createEvent(target, { title: 'Push event', date: '2027-01-10T10:00', description: 'Test', max: 20 });
   expect(send).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(send.mock.calls[0][1])).toMatchObject({ type: 'event_created', url: '/#events' });
+  expect(JSON.parse(send.mock.calls[0][1])).toMatchObject({ type: 'event_created', url: `/#events/${result.event.id}/register` });
   send.mockClear();
   await events.registerForEvent(requester, result.event.id, { employeeName: 'Test employee', position: 'Teacher', schoolName: 'Test school' });
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0][0].endpoint).toBe(device(target.id).endpoint);
-  expect(JSON.parse(send.mock.calls[0][1])).toMatchObject({ type: 'event_registered', url: '/#events' });
+  expect(JSON.parse(send.mock.calls[0][1])).toMatchObject({ type: 'event_registered', url: `/#events/${result.event.id}` });
   send.mockClear();
   await events.deleteEvent(target, result.event.id);
   expect(send).toHaveBeenCalledOnce();
