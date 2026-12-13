@@ -17,12 +17,12 @@ const conversationSchema = z.object({
 });
 
 const messageSchema = z.object({
+  mode: z.enum(['advice', 'search']).optional(),
   content: z.string().min(2).max(4000),
 });
 
-const chatSchema = z.object({
+const chatSchema = messageSchema.extend({
   conversationId: z.coerce.number().int().positive().nullable().optional(),
-  content: z.string().min(2).max(4000),
 });
 
 function parseId(value) {
@@ -35,6 +35,27 @@ router.get(
   authRequired,
   safe('ai')(async (req, res) => {
     res.json({ conversations: await aiAssistantService.listConversations(req.user.id) });
+  })
+);
+
+router.delete(
+  '/conversations/:id',
+  authRequired,
+  safe('ai')(async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Некорректный идентификатор разговора' });
+    const deleted = await aiAssistantService.deleteConversation(req.user.id, id);
+    if (!deleted) return res.status(404).json({ error: 'Разговор не найден' });
+    res.json({ deleted });
+  })
+);
+
+router.delete(
+  '/conversations',
+  authRequired,
+  safe('ai')(async (req, res) => {
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'Подтвердите очистку истории' });
+    res.json({ deleted: await aiAssistantService.clearConversations(req.user.id) });
   })
 );
 
@@ -69,9 +90,9 @@ router.post(
     const parsed = messageSchema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'Напишите сообщение подробнее' });
     try {
-      res.json(await aiAssistantService.sendMessage(req.user, id, parsed.data.content));
+      res.json(await aiAssistantService.sendMessage(req.user, id, parsed.data.content, parsed.data.mode));
     } catch (err) {
-      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен' });
+      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен', conversationId: err.conversationId });
     }
   })
 );
@@ -83,9 +104,9 @@ router.post(
     const parsed = chatSchema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'Напишите сообщение подробнее' });
     try {
-      res.json(await aiAssistantService.sendMessage(req.user, parsed.data.conversationId || null, parsed.data.content));
+      res.json(await aiAssistantService.sendMessage(req.user, parsed.data.conversationId || null, parsed.data.content, parsed.data.mode));
     } catch (err) {
-      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен' });
+      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен', conversationId: err.conversationId });
     }
   })
 );

@@ -1,0 +1,108 @@
+const { test, expect } = require('@playwright/test');
+const { registerDirector } = require('./helpers/registration');
+
+test('assistant sends the selected mode on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await registerDirector(page);
+  const modes = [];
+  await page.route('**/api/ai/chat', (route) => {
+    const { mode } = route.request().postDataJSON();
+    modes.push(mode);
+    return route.fulfill({
+      json: { message: { content: mode === 'search' ? 'Нет подтверждения' : 'Совет готов' }, matches: [] },
+    });
+  });
+  await page.locator('#directorSegments [data-segment="ai"]').click();
+  const input = page.locator('#aiAssistantInput');
+  const send = page.locator('#aiAssistantForm button');
+  await input.fill('Не ищи коллег, просто составь план');
+  await send.click();
+  await expect(page.locator('#aiAssistantMessages')).toContainText('Совет готов');
+  await page.getByRole('radio', { name: 'Найти коллегу' }).check();
+  await input.fill('Кто?');
+  await send.click();
+  await expect(input).toHaveValue('Кто?');
+  await input.fill('Кто запускал школьную обсерваторию?');
+  await send.click();
+  await expect(page.locator('#aiAssistantMessages')).toContainText('Нет подтверждения');
+  await expect(page.locator('#aiAssistantMessages .director-card')).toHaveCount(0);
+  expect(modes).toEqual(['advice', 'search']);
+});
+
+test('earlier AI cards still open and toggle only once after a second search', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await registerDirector(page);
+  let id = 100;
+  let toggles = 0;
+  await page.route('**/api/ai/chat', (route) => {
+    id++;
+    const director = {
+      id,
+      name: 'Коллега ' + id,
+      city: 'Клин',
+      school: 'Учебная школа',
+      isFavorite: false,
+      schoolExperience: 'Инженерные классы',
+      uniqueExperience: 'Медиация',
+    };
+    return route.fulfill({
+      json: { message: { content: 'Есть совпадение' }, matches: [{ director, reason: 'Реализованный опыт' }] },
+    });
+  });
+  await page.route('**/api/directors/101/favorite', (route) => {
+    toggles++;
+    return route.fulfill({ json: { isFavorite: true } });
+  });
+  await page.locator('#directorSegments [data-segment="ai"]').click();
+  await page.getByRole('radio', { name: 'Найти коллегу' }).check();
+  const cards = page.locator('#aiAssistantMessages .director-card');
+  for (const topic of ['Школьная медиация', 'Инженерные классы']) {
+    await page.locator('#aiAssistantInput').fill(topic);
+    await page.locator('#aiAssistantForm button').click();
+    await expect(cards.last()).toContainText('Коллега ' + (topic === 'Школьная медиация' ? 101 : 102));
+  }
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().getByText('Личный опыт директора')).toBeVisible();
+  await expect(cards.first().getByText('Опыт школы')).toBeVisible();
+  await expect(cards.locator('.favorite-note')).toHaveCount(0);
+  await cards.first().locator('.favorite-btn').click();
+  await expect(cards.first().locator('.favorite-btn')).toHaveAttribute('aria-pressed', 'true');
+  await cards.first().locator('.contact-btn').click();
+  await expect(page.locator('.contact-actions-modal')).toHaveCount(1);
+  expect(toggles).toBe(1);
+});
+
+test('first visit links to experience and failed advice stays in the same conversation', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await registerDirector(page);
+  await page.getByRole('button', { name: 'Поделиться опытом' }).click();
+  await expect(page.locator('#uniqueExperience')).toBeFocused();
+  await page.reload();
+  await expect(page.locator('#directors.active .director-card').first()).toBeVisible();
+  await expect(page.locator('#experienceStart')).toBeHidden();
+  const ids = [];
+  await page.route('**/api/ai/chat', (route) => {
+    ids.push(route.request().postDataJSON().conversationId);
+    if (ids.length === 1) return route.fulfill({ status: 503, json: { error: 'Временный сбой', conversationId: 42 } });
+    return route.fulfill({ json: { message: { content: 'Ответ получен' }, matches: [] } });
+  });
+  await page.locator('#directorSegments [data-segment="ai"]').click();
+  const input = page.locator('#aiAssistantInput');
+  const send = page.locator('#aiAssistantForm button');
+  const question = 'Как организовать практикум?';
+  await input.fill(question);
+  await send.click();
+  await expect(page.locator('#aiAssistantConversation')).toHaveValue('42');
+  await expect(input).toHaveValue(question);
+  await send.click();
+  await expect(page.locator('#aiAssistantMessages')).toContainText('Ответ получен');
+  await expect(page.locator('.ai-assistant-message--user')).toHaveCount(1);
+  expect(ids).toEqual([null, 42]);
+});
+test('first visit can start a search with both sources visible', async ({ page }) => {
+  await registerDirector(page);
+  await page.locator('#experienceStart [data-start="find"]').click();
+  await expect(page.locator('#directorSearchInput')).toBeFocused();
+  await expect(page.locator('#directorsList')).toContainText('Личный опыт директора');
+  await expect(page.locator('#directorsList')).toContainText('Опыт школы');
+});

@@ -3,7 +3,7 @@ const globals = require('globals');
 const prettier = require('eslint-config-prettier');
 
 module.exports = [
-  { ignores: ['node_modules/', 'docs/', 'public/uploads/', 'public/js/'] },
+  { ignores: ['node_modules/', 'docs/', 'data/local/', 'public/uploads/', 'public/js/'] },
   js.configs.recommended,
   prettier,
   // Конфиг ESLint

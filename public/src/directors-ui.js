@@ -14,10 +14,13 @@ export function renderDirectorCard(d, options) {
     )
     .slice(0, compact ? 3 : 5);
   var compactClass = compact ? ' director-card--compact' : '';
-  var compactBadge = compact ? html`<div class="favorite-note">⭐ В избранном</div>` : '';
-  var infoBlocks = compact
-    ? ''
-    : html`<div class="info-section"><h4>🤝 Могу быть полезен</h4><p>${d.useful || 'Не указано'}</p></div><div class="info-section"><h4>💡 Хочу узнать</h4><p>${d.wantToKnow || 'Не указано'}</p></div>`;
+  var compactBadge = compact && d.isFavorite ? html`<div class="favorite-note">⭐ В избранном</div>` : '';
+  var school = d.schoolExperience ?? (d.useful !== d.uniqueExperience ? d.useful : '');
+  var personal = d.uniqueExperience || '';
+  var infoBlocks = html`
+    ${personal ? html`<div class="info-section"><h4>Личный опыт директора</h4><p>${personal}</p></div>` : ''}
+    ${school ? html`<div class="info-section"><h4>Опыт школы</h4><p>${school}</p></div>` : ''}
+    ${!compact && d.wantToKnow ? html`<div class="info-section"><h4>💡 Хочу узнать</h4><p>${d.wantToKnow}</p></div>` : ''}`;
 
   return html`<div class="director-card${compactClass}" data-id="${d.id}">
     <div class="card-header">${avatarHtml}<div class="card-title"><h3>${d.name}</h3><p>🏫 ${d.school} • ${d.city}${

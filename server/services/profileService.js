@@ -1,15 +1,42 @@
 const fs = require('fs');
 const path = require('path');
 const { db } = require('../db');
-const { addActivity } = require('../rating');
+const logger = require('../logger');
+const { awardOnce } = require('../rating');
 const { reindexDirector } = require('./directorsService');
 
+// Coalesce saves while a request is running. Each attempt reads the latest profile.
+const pendingIndexes = new Map();
 function reindexAiProfileInBackground(userId) {
-  try {
-    require('./aiSearchService').reindexDirectorAi(userId).catch(() => {});
-  } catch (_) {
-    // AI index is helpful, but profile saving must not depend on it.
+  const key = String(userId);
+  const pending = pendingIndexes.get(key);
+  if (pending?.running) {
+    pending.changed = true;
+    return;
   }
+  if (pending) clearTimeout(pending.timer);
+  const job = { running: false, changed: false };
+  pendingIndexes.set(key, job);
+  async function run(attempt) {
+    job.running = true;
+    job.changed = false;
+    let retry = false;
+    try {
+      await require('./aiSearchService').reindexDirectorAi(userId);
+    } catch (error) {
+      retry = attempt < 2 && (error.status === 429 || error.status >= 500);
+      logger.warn('ai.profile_reindex_failed');
+    }
+    job.running = false;
+    if (job.changed) return run(0);
+    if (!retry) {
+      pendingIndexes.delete(key);
+      return;
+    }
+    job.timer = setTimeout(() => run(attempt + 1), attempt ? 30000 : 5000);
+    job.timer.unref?.();
+  }
+  void run(0);
 }
 
 async function loadProfile(userId) {
@@ -75,8 +102,9 @@ async function saveProfile(userId, profile) {
       );
   }
 
-  const exists = await db.prepare('SELECT user_id FROM profiles WHERE user_id = ?').get(userId);
   const tx = db.transaction(async (trx) => {
+    await trx.prepare('SELECT id FROM users WHERE id = ? FOR UPDATE').get(userId);
+    const exists = await trx.prepare('SELECT user_id FROM profiles WHERE user_id = ?').get(userId);
     if (exists) {
       await trx.prepare(
         `UPDATE profiles SET experience=?, interests=?, telegram=?, is_mentor=?, consent=?, city=?, updated_at=NOW()
@@ -119,10 +147,12 @@ async function saveProfile(userId, profile) {
       const insertTag = trx.prepare('INSERT INTO profile_tags (user_id, tag) VALUES (?, ?)');
       for (const tag of profile.tags) await insertTag.run(userId, tag);
     }
+    if (profile.experience?.trim() || profile.skills?.some(s => s.name.trim()) || profile.strengths?.some(s => s.name.trim())) {
+      await awardOnce(trx, userId, 'profile', 'profile_update', 'Заполнил профессиональный профиль', 5);
+    }
   });
   await tx();
 
-  await addActivity(userId, 'profile_update', 'Обновил профиль', 5);
   await reindexDirector(userId);
   reindexAiProfileInBackground(userId);
   return loadProfile(userId);

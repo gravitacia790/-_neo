@@ -335,6 +335,29 @@
   margin-top: 18px;
 }
 
+.modal-content[role="dialog"] .modal-hint {
+  color: var(--text-secondary);
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+
+.modal-actions [data-dialog-action] {
+  min-height: 44px;
+  flex: 1 1 auto;
+  width: auto;
+  margin: 0;
+  padding: 10px 14px;
+}
+
+.modal-actions [data-dialog-action="cancel"] {
+  border: 1px solid var(--border-light);
+  border-radius: 22px;
+  color: var(--text-primary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
 .registration-form {
   display: flex;
   flex-direction: column;

@@ -23,9 +23,9 @@ async function requestAnswer(prompt) {
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error((data.error && data.error.message) || 'AI-ассистент временно недоступен.');
+    const error = new Error('AI-ассистент временно недоступен.');
     error.status = response.status >= 500 ? 503 : 400;
-    logger.warn('ai.assistant_provider_failed', { status: response.status, message: error.message });
+    logger.warn('ai.assistant_provider_failed', { status: response.status });
     throw error;
   }
   return data;
@@ -34,8 +34,7 @@ async function requestAnswer(prompt) {
 async function loadSchoolContext(userId) {
   const row = await db
     .prepare(
-      `SELECT u.name, p.experience, p.interests, p.city,
-              s.name AS school_name, s.address, s.useful_experience, s.want_to_know
+      `SELECT p.experience, s.useful_experience, s.want_to_know
        FROM users u
        LEFT JOIN profiles p ON p.user_id = u.id
        LEFT JOIN schools s ON s.user_id = u.id
@@ -48,11 +47,7 @@ async function loadSchoolContext(userId) {
   const skills = await db.prepare('SELECT name, level FROM profile_skills WHERE user_id = ?').all(userId);
   const tags = await db.prepare('SELECT tag FROM profile_tags WHERE user_id = ?').all(userId);
   const lines = [
-    `Директор: ${row.name || ''}`,
-    `Школа: ${row.school_name || ''}`,
-    `Город/адрес: ${row.city || row.address || ''}`,
     `Опыт директора: ${row.experience || ''}`,
-    `Интересы: ${row.interests || ''}`,
     `Практики школы: ${row.useful_experience || ''}`,
     `Что хочет развивать школа: ${row.want_to_know || ''}`,
     `Сильные стороны: ${strengths.map((item) => item.name).join(', ')}`,
@@ -60,11 +55,6 @@ async function loadSchoolContext(userId) {
     `Теги опыта: ${tags.map((item) => item.tag).join(', ')}`,
   ];
   return lines.filter((line) => line.split(': ').slice(1).join(': ').trim()).join('\n');
-}
-
-function shouldSearchForColleagues(message) {
-  const text = message.toLowerCase();
-  return /(найд|подбер|порекоменду|коллег|директор|опыт.*помо|кто.*помоч|с кем.*обсуд|похож.*практи)/i.test(text);
 }
 
 async function loadDevelopmentContext(userId) {
@@ -111,6 +101,17 @@ async function listConversations(userId) {
     .all(userId);
 }
 
+// The FK in migration 020 removes the associated messages in the same statement.
+async function deleteConversation(userId, conversationId) {
+  const result = await db.prepare('DELETE FROM ai_conversations WHERE user_id = ? AND id = ?').run(userId, conversationId);
+  return result.rowCount;
+}
+
+async function clearConversations(userId) {
+  const result = await db.prepare('DELETE FROM ai_conversations WHERE user_id = ?').run(userId);
+  return result.rowCount;
+}
+
 async function listMessages(userId, conversationId) {
   const conversation = await getConversation(userId, conversationId);
   if (!conversation) return null;
@@ -143,7 +144,7 @@ function parseMetadata(value) {
   }
 }
 
-async function sendMessage(user, conversationId, content) {
+async function sendMessage(user, conversationId, content, mode = 'advice') {
   const message = normalizeText(content).slice(0, MAX_MESSAGE_LENGTH);
   if (message.length < 2) {
     const error = new Error('Напишите вопрос или опишите ситуацию подробнее.');
@@ -151,6 +152,11 @@ async function sendMessage(user, conversationId, content) {
     throw error;
   }
 
+  if (mode === 'search' && (message.length < 8 || message.length > 1000)) {
+    const error = new Error('Для поиска опишите задачу в пределах 8–1000 символов.');
+    error.status = 400;
+    throw error;
+  }
   let conversation = await getConversation(user.id, conversationId);
   if (conversationId && !conversation) {
     const error = new Error('Разговор не найден.');
@@ -159,59 +165,54 @@ async function sendMessage(user, conversationId, content) {
   }
   if (!conversation) conversation = await createConversation(user.id, message.slice(0, 80));
 
-  await db.prepare('INSERT INTO ai_messages (conversation_id, role, content) VALUES (?, \'user\', ?)').run(conversation.id, message);
+  const failed = '{"retryAdvice":true}';
+  const last = conversationId && mode === 'advice' && await db.prepare(
+    'SELECT id, role, content, metadata_json FROM ai_messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 1'
+  ).get(conversation.id);
+  let question;
+  if (last?.role === 'user' && last.content === message && last.metadata_json === failed) {
+    question = await db.prepare(
+      "UPDATE ai_messages SET metadata_json = '{}' WHERE id = ? AND metadata_json = ? RETURNING id"
+    ).get(last.id, failed);
+    if (!question) throw Object.assign(new Error('Запрос уже обрабатывается.'), { status: 409 });
+  } else question = await db.prepare("INSERT INTO ai_messages (conversation_id, role, content) VALUES (?, 'user', ?) RETURNING id").get(conversation.id, message);
   await db.prepare('UPDATE ai_conversations SET updated_at = NOW() WHERE id = ?').run(conversation.id);
 
-  const history = await db
-    .prepare(
-      `SELECT role, content
-       FROM ai_messages
-       WHERE conversation_id = ?
-       ORDER BY created_at DESC, id DESC
-       LIMIT ?`
-    )
-    .all(conversation.id, MAX_HISTORY);
-  history.reverse();
-
   let matches = [];
-  let searchNote = '';
-  if (shouldSearchForColleagues(message)) {
+  let answer;
+  let searchStatus = 'skipped';
+  if (mode === 'search') {
     try {
-      const result = await searchDirectors(user, message);
-      matches = result.matches || [];
-      if (matches.length) {
-        searchNote = '\nПодходящие коллеги из базы сообщества:\n' + matches.map((item, index) => `${index + 1}. ${item.director.name} — ${item.director.school || ''}: ${item.reason || ''}`).join('\n');
-      } else {
-        searchNote = '\nПо этому запросу подходящих коллег в базе не найдено.';
-      }
+      ({ matches } = await searchDirectors(user, message));
+      searchStatus = matches.length ? 'found' : 'empty';
+      answer = matches.length
+        ? 'В профилях есть опыт по вашему запросу. Ниже можно посмотреть подробности и связаться с коллегами.'
+        : 'В профилях не удалось подтвердить такой опыт. Попробуйте уточнить задачу.';
+    } catch {
+      logger.warn('ai.assistant_search_failed');
+      searchStatus = 'unavailable';
+      answer = 'Поиск сейчас недоступен. Попробуйте позже или откройте каталог «Все».';
+    }
+  } else {
+    try {
+      answer = await getAdvice(user, conversation, question.id, message);
     } catch (error) {
-      logger.warn('ai.assistant_search_failed', { message: error.message });
-      searchNote = '\nПоиск коллег сейчас недоступен. Не утверждай, что коллеги найдены.';
+      await db.prepare('UPDATE ai_messages SET metadata_json = ? WHERE id = ?').run(failed, question.id);
+      error.conversationId = conversation.id;
+      throw error;
     }
   }
-
-  const [schoolContext, developmentContext] = await Promise.all([loadSchoolContext(user.id), loadDevelopmentContext(user.id)]);
-  const historyText = history.map((item) => `${item.role === 'user' ? 'Директор' : 'Ассистент'}: ${item.content}`).join('\n');
-  const prompt = [
-    'Ты персональный AI-ассистент директора школы.',
-    'Отвечай на русском языке, спокойно, практично и без выдуманных фактов.',
-    'Работай как наставник: не ограничивайся коротким советом, а помогай директору понять логику решения и развивать управленческие навыки.',
-    'Если контекста достаточно, не проси повторно описать ситуацию — дай рабочий ответ и укажи, какие детали можно уточнить для следующего шага.',
-    'Строй ответ так: кратко объясни суть ситуации; предложи последовательный план действий; поясни, почему эти шаги важны; при необходимости дай готовую формулировку для разговора, письма или документа; назови риски и критерии результата.',
-    'Пиши достаточно развёрнуто для обучения, но используй понятные заголовки и списки, чтобы ответ было удобно читать с телефона.',
-    'В конце предложи один осмысленный следующий шаг или вопрос, который поможет двигаться дальше.',
-    'Не принимай кадровые решения самостоятельно и не выдавай предположения за факты.',
-    'Если ниже приведены найденные коллеги, используй только эти данные и предложи директору самому решить, связываться ли с ними.',
-    '\nКонтекст директора и школы:\n' + (schoolContext || 'Контекст школы пока не заполнен.'),
-    developmentContext ? '\nАктивный трек профессионального развития:\n' + developmentContext : '',
-    '\nИстория разговора:\n' + (historyText || 'Это начало разговора.'),
-    searchNote,
-    '\nОтветь на последнее сообщение директора:\n' + message,
-  ].join('\n');
-
-  const data = await requestAnswer(prompt);
-  const answer = getOutputText(data) || 'Не удалось получить ответ. Попробуйте сформулировать ситуацию иначе.';
-  const metadata = { matches: matches.map((item) => item.director), searchPerformed: shouldSearchForColleagues(message) };
+  const metadata = {
+    mode, searchStatus, searchPerformed: searchStatus === 'found' || searchStatus === 'empty',
+    matches: matches.map((item) => item.director),
+    reasons: matches.map((item) => item.reason),
+  };
+  // Another tab may have removed this conversation while the provider was responding.
+  if (!(await getConversation(user.id, conversation.id))) {
+    const error = new Error('Разговор уже удалён.');
+    error.status = 404;
+    throw error;
+  }
   const inserted = await db
     .prepare('INSERT INTO ai_messages (conversation_id, role, content, metadata_json) VALUES (?, \'assistant\', ?, ?) RETURNING id, created_at')
     .run(conversation.id, answer, JSON.stringify(metadata));
@@ -224,4 +225,38 @@ async function sendMessage(user, conversationId, content) {
   };
 }
 
-module.exports = { createConversation, listConversations, listMessages, sendMessage };
+async function getAdvice(user, conversation, questionId, message) {
+  const history = await db
+    .prepare(
+      `SELECT role, content
+       FROM ai_messages
+       WHERE conversation_id = ? AND id < ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT ?`
+    )
+    .all(conversation.id, questionId, MAX_HISTORY);
+  history.reverse();
+
+  const [schoolContext, developmentContext] = await Promise.all([loadSchoolContext(user.id), loadDevelopmentContext(user.id)]);
+  const historyText = history.map((item) => `${item.role === 'user' ? 'Директор' : 'Ассистент'}: ${item.content}`).join('\n');
+  const prompt = [
+    'Ты персональный AI-ассистент директора школы.',
+    'Отвечай на русском языке, спокойно, практично и без выдуманных фактов.',
+    'Работай как наставник: не ограничивайся коротким советом, а помогай директору понять логику решения и развивать управленческие навыки.',
+    'Если контекста достаточно, не проси повторно описать ситуацию — дай рабочий ответ и укажи, какие детали можно уточнить для следующего шага.',
+    'Строй ответ так: кратко объясни суть ситуации; предложи последовательный план действий; поясни, почему эти шаги важны; при необходимости дай готовую формулировку для разговора, письма или документа; назови риски и критерии результата.',
+    'Пиши достаточно развёрнуто для обучения, но используй понятные заголовки и списки, чтобы ответ было удобно читать с телефона.',
+    'В конце предложи один осмысленный следующий шаг или вопрос, который поможет двигаться дальше.',
+    'Не принимай кадровые решения самостоятельно и не выдавай предположения за факты.',
+    'Поиск по каталогу не выполнялся. Не предлагай конкретных участников сообщества.',
+    '\nКонтекст директора и школы:\n' + (schoolContext || 'Контекст школы пока не заполнен.'),
+    developmentContext ? '\nАктивный трек профессионального развития:\n' + developmentContext : '',
+    '\nИстория разговора:\n' + (historyText || 'Это начало разговора.'),
+    '\nОтветь на последнее сообщение директора:\n' + message,
+  ].join('\n');
+
+  const data = await requestAnswer(prompt);
+  return getOutputText(data) || 'Не удалось получить ответ. Попробуйте сформулировать ситуацию иначе.';
+}
+
+module.exports = { createConversation, listConversations, listMessages, sendMessage, deleteConversation, clearConversations };

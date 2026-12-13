@@ -53,6 +53,7 @@ export function openRegistrationModal(options) {
   var submit = modal.querySelector('#registrationSubmitBtn');
   form.addEventListener('submit', function (e) {
     e.preventDefault();
+    if (submit.disabled) return;
     modal.querySelectorAll('.field-error').forEach(function (el) { el.classList.remove('field-error'); });
     modal.querySelectorAll('.field-error-text').forEach(function (el) { el.remove(); });
     var data = {
@@ -191,8 +192,9 @@ export function bindEventListActions(container) {
     btn.addEventListener('click', function () {
       confirmDialog({
         title: 'Отменить регистрацию?',
-        message: 'Участник будет удалён из списка мероприятия.',
-        confirmText: 'Отменить',
+        message: 'Участник будет удалён из списка. Если за эту запись начислены 2 балла по новым правилам, они будут сняты.',
+        cancelText: 'Оставить',
+        confirmText: 'Отменить запись',
       }).then(function (confirmed) {
         if (!confirmed) return;
         API.cancelEventRegistration(btn.getAttribute('data-event-id'), btn.getAttribute('data-registration-id'))
@@ -312,12 +314,13 @@ export function bindCreateEvent() {
     setCreateEventBusy(true);
 
     API.createEvent({ title: title, date: formatPublishedEventDate(date), description: desc, max: max, isSpeaker: isSpeaker })
-      .then(function () {
+      .then(function (result) {
         if (titleEl) titleEl.value = '';
         if (dateEl) dateEl.value = '';
         if (descEl) descEl.value = '';
         if (maxEl) maxEl.value = '';
         if (speakerEl) speakerEl.checked = false;
+        queueEventDestination(result.event.id, false);
         renderEvents();
         notify('Мероприятие опубликовано и добавлено в календарь');
       })

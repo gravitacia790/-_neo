@@ -80,7 +80,7 @@ test('event notification opens registration for the exact event and can be remov
     const title = 'Регистрация из колокольчика ' + Date.now();
     const created = await author.request.post('/api/events', {
       headers: owner.headers,
-      data: { title, date: '2027-02-01T10:00', description: 'Проверка уведомления', max: 20 },
+      data: { title, date: '2099-03-01T10:00', description: 'Проверка уведомления', max: 20 },
     });
     expect(created.ok()).toBeTruthy();
     const { event } = await created.json();
@@ -89,7 +89,7 @@ test('event notification opens registration for the exact event and can be remov
         headers: owner.headers,
         data: {
           title: 'Более новое мероприятие ' + index,
-          date: '2027-02-02T10:00',
+          date: '2099-02-02T10:00',
           description: 'Проверка перехода за пределы первой страницы',
           max: 20,
         },
@@ -123,12 +123,17 @@ test('event notification opens registration for the exact event and can be remov
     const details = await (await member.request.get('/api/events/' + event.id)).json();
     expect(details.event.registrations.some((reg) => reg.registeredBy === attendee.user.id)).toBe(true);
     await member.goto('/#events/' + event.id + '/register');
-    await expect(member.locator('#registrationForm')).toBeVisible();
-    await expect(member.locator('.registration-event-title')).toHaveText(title);
-    await member.locator('.modal-overlay .close-modal').click();
+    await expect(member.locator('.event-card[data-id="' + event.id + '"]')).toContainText('Вы уже записаны');
+    await expect(member.locator('#registrationForm')).toHaveCount(0);
+    const more = member.locator('#eventsList [data-action="more-events"]');
+    await expect(more).toBeVisible();
+    await more.click();
+    await expect(more).toHaveCount(0);
+    await expect(member.locator('#eventsList .event-card')).toHaveCount(firstPage.pagination.total);
+    await expect(member.locator('.event-card[data-id="' + event.id + '"]')).toHaveCount(1);
     const full = await author.request.put('/api/events/' + event.id, {
       headers: owner.headers,
-      data: { title, date: '2027-02-01T10:00', description: 'Мест больше нет', max: 1, status: 'published' },
+      data: { title, date: '2099-03-01T10:00', description: 'Мест больше нет', max: 1, status: 'published' },
     });
     expect(full.ok()).toBeTruthy();
     await member.goto('/#events/' + event.id + '/register');

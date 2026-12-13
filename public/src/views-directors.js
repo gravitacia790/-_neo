@@ -3,6 +3,11 @@ export function renderDirectorsView() {
   if (!el) return;
   el.innerHTML =
     '<h2 class="tab-title">Директора школ</h2>' +
+    '<section id="experienceStart" class="experience-start" hidden><strong>С чего начнём?</strong>' +
+    '<p>Найдите коллегу по теме или расскажите, чем вы можете помочь другим директорам.</p>' +
+    '<div><button type="button" class="save-btn" data-start="find">Найти коллегу</button>' +
+    '<button type="button" class="ghost-btn" data-start="share">Поделиться опытом</button>' +
+    '<button type="button" class="ghost-btn" data-start="skip">Позже</button></div></section>' +
     '<div class="director-segments" id="directorSegments">' +
     '<button class="director-segment active" data-segment="all">Все</button>' +
     '<button class="director-segment" data-segment="mentors">Наставники</button>' +
@@ -17,7 +22,7 @@ export function renderDirectorsView() {
     '<option value="recent">Недавно добавленные</option>' +
     '</select>' +
     '</div>' +
-    '<div class="search-container" id="directorSearchContainer"><input type="text" id="directorSearchInput" class="search-input" placeholder="Поиск по имени, школе..."></div>' +
+    '<div class="search-container" id="directorSearchContainer"><input type="text" id="directorSearchInput" class="search-input" placeholder="Имя, школа или профессиональный опыт"></div>' +
     '<div id="directorsList" class="directors-grid"></div>';
 }
 

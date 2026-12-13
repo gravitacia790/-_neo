@@ -7,6 +7,8 @@ const { safe } = require('../middleware/safe');
 const { sendPushToMany } = require('../push');
 const { insertNotificationsForUsers, notifyUser } = require('../ws');
 const registration = require('../services/registrationService');
+const { confirmSpeaker } = require('../services/eventService');
+const { hasEventStarted } = require('../services/eventOrder');
 
 const router = express.Router();
 
@@ -279,6 +281,14 @@ router.get(
   })
 );
 
+router.post('/events/:id/confirm-speaker', safe('admin')(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ error: 'Некорректное мероприятие' });
+  const result = await confirmSpeaker(req.user, id);
+  if (result.error) return res.status(result.status).json({ error: result.error });
+  res.json(result);
+}));
+
 router.get(
   '/events',
   safe('admin')(async (req, res) => {
@@ -286,13 +296,14 @@ router.get(
       .prepare(
         `
         SELECT e.id, e.title, e.date, e.description, e.max_participants, e.status, e.created_at, e.updated_at,
-               u.name AS creator_name, u.email AS creator_email,
+               u.name AS creator_name, u.email AS creator_email, e.creator_id, e.speaker_requested, e.speaker_confirmed_at,
                COUNT(r.id) AS registrations_count
         FROM events e
         LEFT JOIN users u ON u.id = e.creator_id
         LEFT JOIN event_registrations r ON r.event_id = e.id
         WHERE e.deleted_at IS NULL
-        GROUP BY e.id, e.title, e.date, e.description, e.max_participants, e.status, e.created_at, e.updated_at, u.name, u.email
+        GROUP BY e.id, e.title, e.date, e.description, e.max_participants, e.status, e.created_at, e.updated_at, u.name, u.email,
+                 e.creator_id, e.speaker_requested, e.speaker_confirmed_at
         ORDER BY e.created_at DESC
         `
       )
@@ -307,6 +318,10 @@ router.get(
         status: r.status || 'published',
         creator: r.creator_name || '',
         creatorEmail: r.creator_email || '',
+        speakerRequested: !!r.speaker_requested,
+        speakerConfirmed: !!r.speaker_confirmed_at,
+        canConfirmSpeaker: !!r.speaker_requested && !r.speaker_confirmed_at && r.status !== 'draft' &&
+          String(r.creator_id) !== String(req.user.id) && hasEventStarted(r.date),
         registrationsCount: Number(r.registrations_count || 0),
         createdAt: r.created_at,
         updatedAt: r.updated_at,
@@ -315,26 +330,11 @@ router.get(
   })
 );
 
-const EXTRA_TITLES = {
-  gl: {
-    gl1: { title: 'Школа молодого директора', date: 'Май 2026' },
-    gl2: { title: 'Лидерские компетенции', date: 'Постоянно' },
-    gl3: { title: 'Кейс-чемпионат «Управляю школой»', date: 'До 20 апреля' },
-  },
-  internship: {
-    int1: { title: 'Стажировка в лучших школах МО', date: '15–17 мая' },
-    int2: { title: 'Виртуальная стажировка', date: 'Постоянно' },
-    int3: { title: 'Заявка на стажировку', date: 'По запросу' },
-  },
-  calendar: {
-    cal1: { title: 'Вебинар «Эффективное бюджетирование»', date: '12 апреля' },
-    cal2: { title: 'Форум «Лидеры образования Подмосковья»', date: '25 апреля' },
-    cal3: { title: 'Онлайн-марафон «Наставничество в школе»', date: '1–5 мая' },
-  },
-};
+const programCatalog = require('../programCatalog');
 
 function getExtraMeta(category, eventId) {
-  return (EXTRA_TITLES[category] && EXTRA_TITLES[category][eventId]) || { title: eventId, date: '' };
+  const items = Object.hasOwn(programCatalog, category) ? programCatalog[category] : [];
+  return items.find(item => item.id === eventId) || { title: 'Архивная программа (' + eventId + ')', date: '' };
 }
 
 function getCategoryLabel(category) {

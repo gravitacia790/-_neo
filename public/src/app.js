@@ -13,6 +13,7 @@ import { isAdmin } from './utils.js';
 import { initStaticViewBindings, renderStaticViews } from './views.js';
 import { WS } from './ws.js';
 import { scrollDirectorsToTop, syncDirectorsScrollButton } from './directors-scroll.js';
+import { finishPageRefresh, initPullToRefresh, readPendingPageRefresh, restoreRefreshFilters, takePendingPageRefresh } from './pull-refresh.js';
 export var APP_RUNTIME = {
   tabsInitialized: false,
   introMinDuration: 5000,
@@ -80,6 +81,33 @@ export function syncMobileNavVisibility(state) {
   nav.setAttribute('aria-hidden', shouldShow ? 'false' : 'true');
 }
 
+function showExperienceStart(user) {
+  var box = document.getElementById('experienceStart');
+  if (!box) return;
+  box.hidden = true;
+  if (!user || user.role !== 'director') return;
+  var key = 'experienceStart:' + user.id;
+  try { if (localStorage.getItem(key)) return; } catch (_) { /* Storage can be disabled. */ }
+  box.hidden = false;
+  box.onclick = function (event) {
+    var action = event.target.closest('[data-start]')?.dataset.start;
+    if (!action) return;
+    box.hidden = true;
+    if (action !== 'skip') {
+      try { localStorage.setItem(key, 'done'); } catch (_) { /* Keep navigation available. */ }
+    }
+    if (action === 'find') {
+      document.querySelector('#directorSegments [data-segment="all"]').click();
+      document.getElementById('directorSearchInput').focus();
+    } else if (action === 'share') {
+      switchAppTab('profile');
+      var field = document.getElementById('uniqueExperience');
+      field.focus();
+      field.scrollIntoView({ block: 'center' });
+    }
+  };
+}
+
 export function showMainApp(options) {
   if (!options || !options.skipIntro) {
     runAfterIntro(function () {
@@ -89,21 +117,31 @@ export function showMainApp(options) {
   }
   clearIntroTimer();
   var tabsWereInitialized = APP_RUNTIME.tabsInitialized;
+  var refreshState = takePendingPageRefresh((API.getUser() || {}).id);
   setAppState('app');
   syncShellScrollState();
   SHELLDOM.syncAdminVisibility(isAdmin());
   resetDirectorsEntryState();
+  restoreRefreshFilters(refreshState);
   if (!APP_RUNTIME.tabsInitialized) {
-    initTabs();
+    initTabs({ initialTab: refreshState && refreshState.tabId });
     APP_RUNTIME.tabsInitialized = true;
   }
   ensureActiveTabFallback();
   if (tabsWereInitialized) {
     switchAppTab('directors', { trackHistory: false, forceRender: true });
   }
-  loadUserDataIntoForms().catch(function () {
+  var account = API.getUser();
+  showExperienceStart(null);
+  loadUserDataIntoForms().then(function () {
+    if (account && account.id === API.getUser()?.id && !refreshState && !location.hash &&
+        !document.getElementById('uniqueExperience').value.trim() && !document.getElementById('usefulExperience').value.trim()) {
+      showExperienceStart(account);
+    }
+  }).catch(function () {
     // Keep navigation usable even if profile data temporarily fails to load.
   }).then(function () {
+    finishPageRefresh();
     WS.connect();
     NOTIF.init();
     initPushClient();
@@ -297,6 +335,7 @@ export function loadCommunityStats() {
 }
 
 export function showSplash() {
+  finishPageRefresh();
   clearIntroTimer();
   WS.disconnect();
   if (typeof NOTIF !== 'undefined' && NOTIF && typeof NOTIF.closeDropdown === 'function') {
@@ -311,9 +350,11 @@ export function showSplash() {
 }
 
 export function initApp() {
+  if (readPendingPageRefresh()) APP_RUNTIME.introMinDuration = 0;
   showIntro();
   renderStaticViews();
   initStaticViewBindings();
+  initPullToRefresh();
   window.addEventListener('hashchange', openNotificationDestination);
 
   document.getElementById('loginBtn').onclick = showLoginModal;

@@ -230,6 +230,27 @@ export function bindAdminActions(container, data) {
     });
   });
 
+  container.querySelectorAll('.confirm-speaker-btn').forEach(function (btn) {
+    btn.addEventListener('click', async function () {
+      var event = data.events.find(function (ev) { return String(ev.id) === btn.dataset.id; });
+      if (!event || !await confirmDialog({
+        title: 'Подтвердить выступление?',
+        message: event.creator + ' выступил(а) на мероприятии «' + event.title + '»? За подтверждение будет начислено 15 баллов.',
+        confirmText: 'Подтвердить',
+      })) return;
+      btn.disabled = true;
+      try {
+        await API.confirmSpeaker(event.id);
+        btn.replaceWith('Выступление подтверждено');
+        event.speakerConfirmed = true;
+        event.canConfirmSpeaker = false;
+      } catch (err) {
+        btn.disabled = false;
+        feedbackDialog({ title: 'Ошибка', message: err.message });
+      }
+    });
+  });
+
   container.querySelectorAll('.edit-event-btn').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var event = data.events.find(function (ev) { return String(ev.id) === String(btn.getAttribute('data-id')); });

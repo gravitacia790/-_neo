@@ -114,27 +114,11 @@ export function renderFavoriteDirectors() {
   updateDirectorsHint();
   renderDirectorsState(container, 'loading');
   retryPromise(function () {
-    return API.getFavoriteDirectors(directorsState.favoritesSort);
+    return API.getFavoriteDirectors(directorsState.favoritesSort, directorsState.searchTerm);
   }, { attempts: 2, delayMs: 350, shouldRetry: isRetriableApiError })
     .then(function (resp) {
       if (requestId !== directorsRequestId) return;
       var filteredDirectors = resp.favorites || [];
-      if (directorsState.searchTerm) {
-        var q = directorsState.searchTerm.toLowerCase();
-        filteredDirectors = filteredDirectors.filter(function (d) {
-          var haystack = [
-            d.name,
-            d.school,
-            d.city,
-            d.useful,
-            d.wantToKnow,
-            (d.tags || []).join(' '),
-          ]
-            .join(' ')
-            .toLowerCase();
-          return haystack.indexOf(q) !== -1;
-        });
-      }
       APPSTATE.setDirectorsCache(filteredDirectors);
       if (!filteredDirectors.length) {
         renderDirectorsState(
@@ -264,7 +248,7 @@ export function renderAiDirectors() {
             </div>`
           : '';
         if (!matches.length) {
-          setHtml(results, html`${intentBlock}<div class="list-state">Подходящих коллег пока не найдено. Попробуйте описать задачу другими словами.</div>`);
+          setHtml(results, html`${intentBlock}<div class="list-state">В профилях не удалось подтвердить такой опыт. Попробуйте описать задачу другими словами.</div>`);
           return;
         }
         setHtml(
@@ -332,7 +316,7 @@ export function updateDirectorsHint() {
   if (sortSelect) sortSelect.value = directorsState.segment === 'favorites' ? directorsState.favoritesSort : directorsState.sort;
   if (searchContainer) searchContainer.hidden = directorsState.segment === 'ai';
   if (directorsState.segment === 'ai') {
-    hint.textContent = 'AI: опишите задачу, и система подберёт директоров с похожим реализованным опытом.';
+    hint.textContent = 'Выберите совет по ситуации или поиск коллеги по опыту.';
     return;
   }
   if (directorsState.segment === 'favorites') {

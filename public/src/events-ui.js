@@ -1,6 +1,15 @@
 import { getMaterialTypeLabel } from './utils.js';
 import { html, setHtml } from './html.js';
 
+const publicationTime = new Intl.DateTimeFormat('ru-RU', {
+  day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow',
+});
+
+export function publicationLabel(value) {
+  if (!value || !Number.isFinite(Date.parse(value))) return 'Дата публикации уточняется';
+  return 'Опубликовано ' + publicationTime.format(new Date(value)) + ' МСК';
+}
+
 export function renderEventsState(container, type, text) {
   if (!container) return;
   if (type === 'loading') {
@@ -48,8 +57,9 @@ export function buildEventCardHtml(ev, meId) {
       : '';
 
   var actions = [];
-  if (!isCreator && !isFull) actions.push(html`<button data-action="reg" data-id="${ev.id}">📝 Зарегистрироваться</button>`);
-  if (!isCreator && isFull) actions.push(html`<button disabled class="is-disabled">Регистрация закрыта</button>`);
+  if (ev.alreadyRegistered) actions.push(html`<button disabled class="is-disabled">Вы уже записаны</button>`);
+  else if (!isCreator && !isFull) actions.push(html`<button data-action="reg" data-id="${ev.id}">📝 Зарегистрироваться</button>`);
+  else if (!isCreator) actions.push(html`<button disabled class="is-disabled">Регистрация закрыта</button>`);
   if (isCreator) {
     actions.push(html`<button data-action="edit" data-id="${ev.id}">Редактировать</button>`);
     actions.push(html`<button data-action="del" data-id="${ev.id}" style="background:#ff4757;">🗑 Удалить</button>`);
@@ -58,6 +68,7 @@ export function buildEventCardHtml(ev, meId) {
   return html`<div class="event-card${isFull ? ' is-full' : ''}" data-id="${ev.id}">
     <h3>${ev.title}</h3>
     <div class="date">📅 ${ev.date}</div>
+    <small>${publicationLabel(ev.publishedAt)}</small>
     <p>${ev.description}</p>
     <div class="event-capacity"><div><span>👥 Записалось: ${count} / ${max}</span>${
       isFull ? html`<strong>Мест нет</strong>` : html`<strong>Свободно: ${Math.max(max - count, 0)}</strong>`

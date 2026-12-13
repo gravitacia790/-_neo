@@ -69,11 +69,11 @@ export function showDirectorDetail(director) {
       <div class="card-header director-detail__header">${avatar}<div class="card-title"><h2 class="director-detail__name">${director.name}</h2><div class="director-detail__meta"><span>🏫 ${director.school}</span><span>📍 ${director.city}</span>${
         director.isMentor ? html`<span class="badge-mentor">✨ Наставник-эксперт</span>` : ''
       }</div></div></div>
-      <div class="info-section"><h3>🤝 Могу быть полезен</h3><div class="info-text">${nl2br(director.useful || 'Не указано')}</div></div>
+      <div class="info-section"><h3>Опыт школы</h3><div class="info-text">${nl2br((director.schoolExperience ?? (director.useful !== director.uniqueExperience ? director.useful : '')) || 'Не указано')}</div></div>
       <div class="info-section"><h3>💡 Хочу узнать / интересует</h3><div class="info-text">${nl2br(director.wantToKnow || 'Не указано')}</div></div>
       <div class="info-section"><h3>⭐ Сильные стороны</h3><p class="strengths-caption">Самооценка по шкале от 1 до 10</p>${strengths.length ? strengths : notSpecified}</div>
       <div class="info-section"><h3>🧠 Профессиональные навыки</h3>${skills.length ? skills : notSpecified}</div>
-      <div class="info-section"><h3>🏆 Уникальный опыт и достижения</h3><div class="info-text">${nl2br(director.uniqueExperience || 'Не указано')}</div></div>
+      <div class="info-section"><h3>Личный опыт директора</h3><div class="info-text">${nl2br(director.uniqueExperience || 'Не указано')}</div></div>
       <div class="info-section"><h3>🎯 Личные интересы и увлечения</h3><div class="interests-line">${interests.length ? interests : notSpecified}</div></div>
       ${tags.length ? html`<div class="tags director-detail__tags">${tags}</div>` : ''}
       <div class="director-actions">${contactsHtml}</div>

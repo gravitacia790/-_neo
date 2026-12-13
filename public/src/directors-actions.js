@@ -4,7 +4,7 @@ import { normalizeMaxLink, showDirectorDetail } from './directors-detail.js';
 import { getDirectorsCache, renderDirectors } from './directors.js';
 import { notify, showModal } from './utils.js';
 import { html } from './html.js';
-export function bindDirectorActions(container) {
+export function bindDirectorActions(container, messageDirectors) {
   function closeContactModal(overlay) {
     if (overlay && overlay.parentNode) overlay.remove();
   }
@@ -79,7 +79,7 @@ export function bindDirectorActions(container) {
   container.querySelectorAll('[data-action="detail"]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var id = btn.getAttribute('data-id');
-      var cache = getDirectorsCache();
+      var cache = messageDirectors || getDirectorsCache();
       var d = cache.find(function (x) { return String(x.id) === String(id); });
       if (d) showDirectorDetail(d);
     });
@@ -87,7 +87,7 @@ export function bindDirectorActions(container) {
   container.querySelectorAll('[data-action="contact"]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var id = btn.getAttribute('data-id');
-      var cache = getDirectorsCache();
+      var cache = messageDirectors || getDirectorsCache();
       var director = cache.find(function (x) { return String(x.id) === String(id); });
       openContactActions(director);
     });
@@ -100,6 +100,8 @@ export function bindDirectorActions(container) {
           btn.classList.toggle('active', !!resp.isFavorite);
           btn.setAttribute('aria-pressed', resp.isFavorite ? 'true' : 'false');
           btn.textContent = resp.isFavorite ? '★ В избранном' : '☆ В избранное';
+          var badge = btn.closest('.director-card')?.querySelector('.favorite-note');
+          if (badge && !resp.isFavorite) badge.remove();
           var segmentState = APPSTATE.getDirectors();
           if (segmentState.segment === 'favorites' && !resp.isFavorite) {
             renderDirectors(false);
@@ -110,7 +112,7 @@ export function bindDirectorActions(container) {
         });
     });
   });
-  var loadMore = document.getElementById('loadMoreBtn');
+  var loadMore = container.querySelector('#loadMoreBtn');
   if (loadMore) {
     loadMore.addEventListener('click', function () {
       loadMore.disabled = true;

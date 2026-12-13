@@ -4,6 +4,7 @@ import { MAX_LINK } from './profile-max.js';
 import { addSkill, addStrength, clearFormErrors, initPhotoUpload, setPendingPhotoFile } from './profile-ui.js';
 import { notify, setMyProfileCache } from './utils.js';
 import { html, setHtml } from './html.js';
+import { rememberRefreshForms } from './pull-refresh.js';
 export function loadUserDataIntoForms() {
   var strengthsDiv = document.getElementById('strengthsList');
   var skillsDiv = document.getElementById('skillsList');
@@ -50,15 +51,14 @@ export function loadUserDataIntoForms() {
           addStrength(s.name, s.val != null ? s.val : s.value);
         });
       } else {
-        addStrength('Стратегическое планирование', 8);
-        addStrength('Управление персоналом', 7);
+        addStrength();
       }
       if (profile.skills && profile.skills.length) {
         profile.skills.forEach(function (s) {
           addSkill(s.name, s.level);
         });
       } else {
-        addSkill('Цифровая трансформация', 'Средний');
+        addSkill();
       }
 
       document.getElementById('schoolName').value = school.name || '';
@@ -89,6 +89,7 @@ export function loadUserDataIntoForms() {
       }
 
       initPhotoUpload();
+      rememberRefreshForms();
       if (typeof MAX_LINK !== 'undefined' && MAX_LINK) MAX_LINK.refresh();
     })
     .catch(function (err) {

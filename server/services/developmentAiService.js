@@ -5,7 +5,7 @@ const { getAiClient, getOutputText } = require('./aiClient');
 async function loadContext(userId) {
   const row = await db
     .prepare(
-      `SELECT u.name, p.experience, p.interests, p.city, s.name AS school_name, s.useful_experience, s.want_to_know
+      `SELECT p.experience, s.useful_experience, s.want_to_know
        FROM users u
        LEFT JOIN profiles p ON p.user_id = u.id
        LEFT JOIN schools s ON s.user_id = u.id
@@ -14,11 +14,7 @@ async function loadContext(userId) {
     .get(userId);
   if (!row) return '';
   return [
-    'Директор: ' + (row.name || ''),
-    'Школа: ' + (row.school_name || ''),
-    'Город: ' + (row.city || ''),
     'Опыт: ' + (row.experience || ''),
-    'Интересы: ' + (row.interests || ''),
     'Что хочет развивать школа: ' + (row.want_to_know || ''),
     'Полезный опыт школы: ' + (row.useful_experience || ''),
   ]

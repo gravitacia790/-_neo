@@ -140,9 +140,11 @@ export var API = (function () {
       if (sort) params.push('sort=' + encodeURIComponent(sort));
       return request('GET', '/api/directors/mentors' + (params.length ? '?' + params.join('&') : ''));
     },
-    getFavoriteDirectors: function (sort) {
-      var qs = sort ? ('?sort=' + encodeURIComponent(sort)) : '';
-      return request('GET', '/api/directors/favorites' + qs);
+    getFavoriteDirectors: function (sort, q) {
+      var params = [];
+      if (sort) params.push('sort=' + encodeURIComponent(sort));
+      if (q) params.push('q=' + encodeURIComponent(q));
+      return request('GET', '/api/directors/favorites' + (params.length ? '?' + params.join('&') : ''));
     },
     toggleDirectorFavorite: function (directorId) {
       return request('POST', '/api/directors/' + directorId + '/favorite');
@@ -159,14 +161,21 @@ export var API = (function () {
     getAiConversations: function () {
       return request('GET', '/api/ai/conversations');
     },
+    deleteAiConversation: function (id) {
+      return request('DELETE', '/api/ai/conversations/' + id);
+    },
+    clearAiConversations: function () {
+      return request('DELETE', '/api/ai/conversations', { confirm: true });
+    },
     getAiMessages: function (conversationId) {
       return request('GET', '/api/ai/conversations/' + conversationId + '/messages');
     },
-    sendAiMessage: function (conversationId, content) {
+    sendAiMessage: function (conversationId, content, mode) {
       var normalizedConversationId = conversationId ? Number(conversationId) : null;
       return request('POST', '/api/ai/chat', {
         conversationId: Number.isFinite(normalizedConversationId) && normalizedConversationId > 0 ? normalizedConversationId : null,
         content: content,
+        mode: mode,
       });
     },
     reindexAllAi: function () {
@@ -317,6 +326,9 @@ export var API = (function () {
     },
     getAdminOverview: function () {
       return request('GET', '/api/admin/overview');
+    },
+    confirmSpeaker: function (id) {
+      return request('POST', '/api/admin/events/' + id + '/confirm-speaker');
     },
     getAdminEvents: function () {
       return request('GET', '/api/admin/events');
