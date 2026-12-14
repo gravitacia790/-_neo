@@ -64,6 +64,21 @@ function createPool() {
   if (process.env.NODE_ENV === 'test') {
     const mem = newDb({ autoCreateForeignKeyIndices: true });
     mem.public.registerFunction({ name: 'now', returns: 'timestamp', implementation: () => new Date() });
+    mem.public.registerFunction({
+      name: 'translate', args: ['text', 'text', 'text'], returns: 'text',
+      implementation: (value, from, to) => {
+        const source = Array.from(from);
+        const target = Array.from(to);
+        return Array.from(value, (char) => {
+          const index = source.indexOf(char);
+          return index < 0 ? char : (target[index] || '');
+        }).join('');
+      },
+    });
+    mem.public.registerFunction({
+      name: 'strpos', args: ['text', 'text'], returns: 'integer',
+      implementation: (value, part) => value.indexOf(part) + 1,
+    });
     const pgAdapter = mem.adapters.createPg();
     return new pgAdapter.Pool({ max: 1 });
   }

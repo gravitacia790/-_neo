@@ -38,11 +38,15 @@ const controls = [
   { selector: '.approve-application-btn', apiMethod: 'updateAdminApplication', kind: 'db' },
   { selector: '.reject-application-btn', apiMethod: 'updateAdminApplication', kind: 'db' },
   { selector: '.resend-credentials-btn', apiMethod: 'resendAccountCredentials', kind: 'db' },
+  { selector: '.confirm-speaker-btn', apiMethod: 'confirmSpeaker', kind: 'db' },
+  { selector: '.cal-cancel-btn', apiMethod: 'cancelEventRegistration', kind: 'db' },
   { selector: '.revoke-registration-link-btn', apiMethod: 'revokeRegistrationLink', kind: 'db' },
   { selector: '.copy-registration-link-btn', apiMethod: null, kind: 'local' },
   { id: 'notifBell', apiMethod: 'getNotifications', kind: 'db' },
   { id: 'logoutBtn', apiMethod: 'logout', kind: 'no_db_handler' },
   { id: 'notifMarkAllRead', apiMethod: 'markAllNotificationsRead', kind: 'db' },
+  { id: 'notifDeleteRead', apiMethod: 'deleteReadNotifications', kind: 'db' },
+  { id: 'refreshPageBtn', apiMethod: null, kind: 'local' },
   { id: 'moreNavBtn', apiMethod: null, kind: 'local' },
   { id: 'mobileMoreBtn', apiMethod: null, kind: 'local' },
   { id: 'moreSheetClose', apiMethod: null, kind: 'local' },
@@ -59,6 +63,8 @@ const controls = [
   { id: 'registrationSubmitBtn', apiMethod: 'registerForEvent', kind: 'db' },
   { id: 'eventEditSubmitBtn', apiMethod: 'updateEvent', kind: 'db' },
   { id: 'aiReindexAllBtn', apiMethod: 'reindexAllAi', kind: 'db' },
+  { id: 'deleteAiConversation', apiMethod: 'deleteAiConversation', kind: 'db' },
+  { id: 'clearAiConversations', apiMethod: 'clearAiConversations', kind: 'db' },
   { id: 'saveAdminEventBtn', apiMethod: 'updateEvent', kind: 'db' },
   { id: 'resetAdminEventBtn', apiMethod: null, kind: 'local' },
   { id: 'resetRegistrationFiltersBtn', apiMethod: null, kind: 'local' },
@@ -75,6 +81,7 @@ const controls = [
   { selector: '[data-action="contact"]', apiMethod: null, kind: 'local' },
   { selector: '[data-action="detail"]', apiMethod: null, kind: 'local' },
   { selector: '[data-action="retry-events"]', apiMethod: 'getEvents', kind: 'db' },
+  { selector: '[data-action="more-events"]', apiMethod: 'getEvents', kind: 'db' },
   { selector: '[data-action="retry-directors"]', apiMethod: 'getDirectors', kind: 'db' },
   { selector: '[data-action="retry-mentors"]', apiMethod: 'getMentors', kind: 'db' },
 ];
@@ -86,6 +93,8 @@ function controlExists(control) {
     return idPattern.test(publicSource);
   }
   if (control.selector) {
+    const action = control.selector.match(/^\[data-action="([a-z-]+)"\]$/);
+    if (action && new RegExp(`\\.dataset\\.action\\s*=\\s*['"]${action[1]}['"]`).test(publicSource)) return true;
     const selector = control.selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(selector, 'm').test(publicSource);
   }
@@ -93,6 +102,8 @@ function controlExists(control) {
 }
 
 const API_ENDPOINTS = {
+  confirmSpeaker: 'POST /api/admin/events/:id/confirm-speaker',
+  cancelEventRegistration: 'DELETE /api/events/:id/registrations/:registrationId',
   createRegistrationLink: 'POST /api/admin/registration-links',
   revokeRegistrationLink: 'DELETE /api/admin/registration-links/:id',
   updateAdminApplication: 'PUT /api/admin/applications/:id',
@@ -114,9 +125,12 @@ const API_ENDPOINTS = {
   deleteEvent: 'DELETE /api/events/:id',
   updateEvent: 'PUT /api/events/:id',
   reindexAllAi: 'POST /api/ai/reindex-all',
+  deleteAiConversation: 'DELETE /api/ai/conversations/:id',
+  clearAiConversations: 'DELETE /api/ai/conversations',
   registerForExtra: 'POST /api/extras/:category/:eventId/register',
   getNotifications: 'GET /api/notifications',
   markAllNotificationsRead: 'PUT /api/notifications/read-all',
+  deleteReadNotifications: 'DELETE /api/notifications/read',
   sendMessage: 'POST /api/messages',
   getMessages: 'GET /api/messages',
   maxCreateLink: 'POST /api/integrations/max/link',
@@ -139,6 +153,8 @@ const KNOWN_DB_BACKED_ENDPOINTS = new Set([
   'POST /api/directors/:id/favorite',
   'POST /api/events/:id/register',
   'POST /api/ai/reindex-all',
+  'DELETE /api/ai/conversations/:id',
+  'DELETE /api/ai/conversations',
   'POST /api/integrations/max/link',
   'POST /api/integrations/max/unlink',
   'POST /api/admin/materials',

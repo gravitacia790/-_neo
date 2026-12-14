@@ -6,9 +6,10 @@ import { WebSocket } from 'ws';
 process.env.PORT = '0';
 process.env.JWT_SECRET = 'test-jwt-secret-at-least-32-characters-long';
 process.env.NODE_ENV = 'test';
-process.env.AI_PROVIDER = 'openai';
+process.env.AI_PROVIDER = 'yandex';
+process.env.EXTERNAL_AI_ENABLED = 'true';
 process.env.YANDEX_API_KEY = '';
-process.env.YANDEX_FOLDER_ID = '';
+process.env.YANDEX_FOLDER_ID = 'fixture-folder';
 process.env.ADMIN_EMAIL = 'admin@test.ru';
 process.env.ADMIN_PASSWORD = 'admin123';
 process.env.VAPID_SUBJECT = '';
@@ -24,6 +25,15 @@ const { signToken } = await import('../server/auth.js');
 const { default: supertest } = await import('supertest');
 const { createApp } = await import('../server.js');
 const app = createApp();
+const catalog = createRequire(import.meta.url)('../server/programCatalog.js');
+beforeAll(() => {
+  catalog.gl.push({ id: 'fixture-closed', title: 'Закрытая программа', registrationClosed: true }, { id: 'fixture-open', title: 'Тестовая программа' });
+  catalog.internship.push({ id: 'fixture-intern', title: 'Тестовая стажировка' });
+});
+afterAll(() => {
+  catalog.gl.splice(-2);
+  catalog.internship.pop();
+});
 const notifier = createRequire(import.meta.url)('../server/services/notifier.js');
 const issuedPasswords = new Map();
 const mailConfigured = vi.spyOn(notifier, 'emailConfigured').mockReturnValue(true);
@@ -96,6 +106,44 @@ function apiPut(url) {
 function apiDelete(url) {
   return agent.delete(url).set('X-CSRF-Token', csrfToken);
 }
+
+describe('AI history deletion', () => {
+  it('deletes only owned conversations including hidden older rows and their messages', async () => {
+    const url = '/api/ai/conversations';
+    const makeUser = email => db.prepare("INSERT INTO users (name,email,password_hash,role,approval_status) VALUES ('Учебный',?,'-','director','approved') RETURNING id,email,role").get(email);
+    const owner = await makeUser('history-owner@example.test');
+    const peer = await makeUser('history-peer@example.test');
+    const auth = 'Bearer ' + signToken(owner);
+    const create = async user => {
+      const { id } = await db.prepare('INSERT INTO ai_conversations (user_id,title) VALUES (?,?) RETURNING id').get(user.id, 'Разговор');
+      await db.prepare("INSERT INTO ai_messages (conversation_id,role,content) VALUES (?,'user','Вопрос')").run(id);
+      return id;
+    };
+    const other = await create(peer);
+    const ids = [];
+    for (let i = 0; i < 31; i++) ids.push(await create(owner));
+    const list = async () => (await apiGet(url).set('Authorization', auth)).body.conversations;
+    const del = id => apiDelete(url + '/' + id).set('Authorization', auth);
+    const message = id => db.prepare('SELECT id FROM ai_messages WHERE conversation_id = ?').get(id);
+    expect(await list()).toHaveLength(30);
+    expect((await del(other)).status).toBe(404);
+    expect((await del('bad')).status).toBe(400);
+    expect((await apiDelete(url).set('Authorization', auth).send({})).status).toBe(400);
+    expect((await del(ids[30])).body.deleted).toBe(1);
+    expect(await message(ids[30])).toBeNull();
+    expect(await list()).toHaveLength(30);
+    expect((await del(ids[30])).status).toBe(404);
+    ids.push(await create(owner));
+    const clear = () => apiDelete(url).set('Authorization', auth).send({ confirm: true });
+    expect((await clear()).body.deleted).toBe(31);
+    expect(await list()).toEqual([]);
+    expect(await message(ids[0])).toBeNull();
+    expect((await clear()).body.deleted).toBe(0);
+    expect(await message(other)).toBeTruthy();
+    expect((await apiGet(url).set('Authorization', 'Bearer ' + signToken(peer))).body.conversations[0].id).toBe(other);
+    await db.prepare('DELETE FROM users WHERE id IN (?,?)').run(owner.id,peer.id);
+  });
+});
 
 describe('CSRF', () => {
   it('POST без X-CSRF-Token — 403', async () => {
@@ -925,6 +973,8 @@ describe('Registration contact privacy', () => {
     const outsiderEvent = outsiderList.body.events.find((e) => e.id === eventId);
     expect(outsiderEvent).toBeTruthy();
     expect(outsiderEvent.creator).toBeTruthy();
+    expect(outsiderEvent.creator).toBe(create.body.event.creator);
+    expect(outsiderEvent.registrations.map((r) => r.employeeName)).toContain('Private Contact Employee');
     expect(outsiderEvent.creatorEmail).toBe('');
     const outsiderRegistration = outsiderEvent.registrations.find((r) => r.employeeName === 'Private Contact Employee');
     expect(outsiderRegistration.phone).toBe('');
@@ -949,7 +999,7 @@ describe('Registration contact privacy', () => {
     expect(outsiderLogin.status).toBe(200);
     const outsiderToken = outsiderLogin.body.token;
 
-    const reg = await apiPost('/api/extras/internship/int1/register').set('Authorization', `Bearer ${annaToken}`).send({
+    const reg = await apiPost('/api/extras/internship/fixture-intern/register').set('Authorization', `Bearer ${annaToken}`).send({
       employeeName: 'Private Extra Employee',
       position: 'Deputy',
       schoolName: 'Private Extra School',
@@ -959,7 +1009,7 @@ describe('Registration contact privacy', () => {
     expect(reg.status).toBe(200);
 
     const ownerList = await apiGet('/api/extras/internship').set('Authorization', `Bearer ${annaToken}`);
-    const ownerItem = ownerList.body.items.find((item) => item.id === 'int1');
+    const ownerItem = ownerList.body.items.find((item) => item.id === 'fixture-intern');
     const ownerRegistration = ownerItem.registrations.find((r) => r.employeeName === 'Private Extra Employee');
     expect(ownerRegistration.phone).toBe('+7 999 444 55 66');
     expect(ownerRegistration.city).toBe('Dmitrov');
@@ -967,7 +1017,7 @@ describe('Registration contact privacy', () => {
     expect(ownerRegistration.canCancel).toBe(true);
 
     const outsiderList = await apiGet('/api/extras/internship').set('Authorization', `Bearer ${outsiderToken}`);
-    const outsiderItem = outsiderList.body.items.find((item) => item.id === 'int1');
+    const outsiderItem = outsiderList.body.items.find((item) => item.id === 'fixture-intern');
     const outsiderRegistration = outsiderItem.registrations.find((r) => r.employeeName === 'Private Extra Employee');
     expect(outsiderRegistration.phone).toBe('');
     expect(outsiderRegistration.city).toBe('');
@@ -978,21 +1028,55 @@ describe('Registration contact privacy', () => {
 });
 
 describe('AI search', () => {
-  it('POST /api/ai/search reports missing OpenAI key without pretending to search', async () => {
-    const previousKey = process.env.OPENAI_API_KEY;
-    delete process.env.OPENAI_API_KEY;
+  beforeAll(async () => createRequire(import.meta.url)('./helpers/ai-permissions.cjs').permitFixtures(db));
+  it('keeps local search and history available with external AI disabled', async () => {
+    vi.stubEnv('EXTERNAL_AI_ENABLED', 'false');
+    vi.stubEnv('YANDEX_API_KEY', 'fixture');
+    const calls = vi.fn();
+    vi.stubGlobal('fetch', calls);
+    const auth = 'Bearer ' + token;
+    const query = 'Наставничество педагогов';
+    const list = () => apiGet('/api/ai/conversations').set('Authorization', auth);
+    try {
+      const before = await list();
+      expect(before.status).toBe(200);
+      for (const [path, body, admin] of [
+        ['/api/ai/chat', { content: query }],
+        ['/api/ai/chat', { content: query, mode: 'search' }],
+        ['/api/ai/search', { query }],
+        ['/api/development/ai-plan', { request: query }],
+        ['/api/ai/reindex-all', {}, true],
+      ]) {
+        const result = await apiPost(path).set('Authorization', admin ? 'Bearer ' + adminToken : auth).send(body);
+        expect(result.status).toBe(403);
+        expect(result.body.error).toContain('Внешний ИИ отключён');
+      }
+      const background = await apiPost('/api/ai/reindex/me').set('Authorization', auth).send({});
+      expect(background.body.skipped).toBe(true);
+      expect((await list()).body).toEqual(before.body);
+      expect((await apiGet('/api/directors?q=test').set('Authorization', auth)).status).toBe(200);
+      expect(calls).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('POST /api/ai/search reports missing Yandex AI key without pretending to search', async () => {
+    const previousKey = process.env.YANDEX_API_KEY;
+    delete process.env.YANDEX_API_KEY;
     const res = await apiPost('/api/ai/search').set('Authorization', `Bearer ${token}`).send({
       query: 'Нужно найти директора с опытом запуска инженерных классов',
     });
     expect(res.status).toBe(503);
-    expect(res.body.error).toContain('OPENAI_API_KEY');
-    if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
+    expect(res.body.error).toContain('YANDEX_API_KEY');
+    if (previousKey !== undefined) process.env.YANDEX_API_KEY = previousKey;
   });
 
   it('двухэтапный поиск: интерпретация запроса попадает в ответ и расширяет подбор', async () => {
-    const previousKey = process.env.OPENAI_API_KEY;
+    const previousKey = process.env.YANDEX_API_KEY;
     const realFetch = global.fetch;
-    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.YANDEX_API_KEY = 'test-yandex-key';
 
     // Готовим AI-индекс напрямую: демо-директор с опытом по теме запроса
     const director = await db
@@ -1002,8 +1086,8 @@ describe('AI search', () => {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(director.id);
     await db
       .prepare(
-        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, updated_at)
-         VALUES (?, ?, ?, ?, NOW())`
+        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
+         VALUES (?, ?, ?, ?, 'emb://fixture-folder/text-embeddings-v2-doc/latest', NOW())`
       )
       .run(
         director.id,
@@ -1012,7 +1096,7 @@ describe('AI search', () => {
         JSON.stringify([1, 0, 0])
       );
 
-    // Мок OpenAI: embeddings → фиксированный вектор; responses → интерпретация или валидация
+    // Мок Yandex AI: embeddings → фиксированный вектор; responses → интерпретация или валидация
     global.fetch = async (url, opts) => {
       const body = String((opts && opts.body) || '');
       let payload;
@@ -1044,16 +1128,16 @@ describe('AI search', () => {
       expect(res.body.matches[0].reason).toContain('буллинг');
     } finally {
       global.fetch = realFetch;
-      if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
-      else delete process.env.OPENAI_API_KEY;
+      if (previousKey !== undefined) process.env.YANDEX_API_KEY = previousKey;
+      else delete process.env.YANDEX_API_KEY;
       await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(director.id);
     }
   });
 
   it('директор с темой только в «Хочет узнать» не попадает в выдачу', async () => {
-    const previousKey = process.env.OPENAI_API_KEY;
+    const previousKey = process.env.YANDEX_API_KEY;
     const realFetch = global.fetch;
-    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.YANDEX_API_KEY = 'test-yandex-key';
 
     const directors = await db
       .prepare("SELECT id FROM users WHERE role = 'director' AND approval_status = 'approved' AND email <> 'test@school.ru' ORDER BY id LIMIT 2")
@@ -1064,8 +1148,8 @@ describe('AI search', () => {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ? OR user_id = ?').run(seeker.id, expert.id);
     await db
       .prepare(
-        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, updated_at)
-         VALUES (?, ?, ?, ?, NOW())`
+        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
+         VALUES (?, ?, ?, ?, 'emb://fixture-folder/text-embeddings-v2-doc/latest', NOW())`
       )
       .run(
         seeker.id,
@@ -1076,8 +1160,8 @@ describe('AI search', () => {
       );
     await db
       .prepare(
-        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, updated_at)
-         VALUES (?, ?, ?, ?, NOW())`
+        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
+         VALUES (?, ?, ?, ?, 'emb://fixture-folder/text-embeddings-v2-doc/latest', NOW())`
       )
       .run(expert.id, 'hash-expert', 'Может помочь, реализованный опыт: запустил инженерные классы с нуля', JSON.stringify([1, 0, 0]));
 
@@ -1116,16 +1200,16 @@ describe('AI search', () => {
       expect(ids).not.toContain(seeker.id);
     } finally {
       global.fetch = realFetch;
-      if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
-      else delete process.env.OPENAI_API_KEY;
+      if (previousKey !== undefined) process.env.YANDEX_API_KEY = previousKey;
+      else delete process.env.YANDEX_API_KEY;
       await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ? OR user_id = ?').run(seeker.id, expert.id);
     }
   });
 
   it('сбой интерпретации не ломает поиск (запасной режим без intent)', async () => {
-    const previousKey = process.env.OPENAI_API_KEY;
+    const previousKey = process.env.YANDEX_API_KEY;
     const realFetch = global.fetch;
-    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.YANDEX_API_KEY = 'test-yandex-key';
 
     const director = await db
       .prepare("SELECT id FROM users WHERE role = 'director' AND approval_status = 'approved' AND email <> 'test@school.ru' LIMIT 1")
@@ -1133,8 +1217,8 @@ describe('AI search', () => {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(director.id);
     await db
       .prepare(
-        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, updated_at)
-         VALUES (?, ?, ?, ?, NOW())`
+        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
+         VALUES (?, ?, ?, ?, 'emb://fixture-folder/text-embeddings-v2-doc/latest', NOW())`
       )
       .run(director.id, 'test-hash-2', 'Может помочь, реализованный опыт: запуск инженерных классов', JSON.stringify([1, 0, 0]));
 
@@ -1159,8 +1243,8 @@ describe('AI search', () => {
       expect(res.body.matches.length).toBeGreaterThan(0);
     } finally {
       global.fetch = realFetch;
-      if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
-      else delete process.env.OPENAI_API_KEY;
+      if (previousKey !== undefined) process.env.YANDEX_API_KEY = previousKey;
+      else delete process.env.YANDEX_API_KEY;
       await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(director.id);
     }
   });
@@ -1176,8 +1260,8 @@ describe('AI search', () => {
     });
     const originalFetch = global.fetch;
     const calls = [];
-    vi.stubEnv('OPENAI_API_KEY', 'test-openai-key');
-    vi.stubEnv('OPENAI_EMBEDDING_MODEL', 'text-embedding-3-small');
+    vi.stubEnv('YANDEX_API_KEY', 'test-yandex-key');
+    vi.stubEnv('YANDEX_FOLDER_ID', 'old-folder');
     global.fetch = async (url, options) => {
       const body = JSON.parse(options.body);
       calls.push({ url, headers: options.headers, body });
@@ -1225,10 +1309,31 @@ describe('AI search', () => {
 });
 
 describe('AI assistant', () => {
+  it('validates mode and keeps explicit search in the same conversation', async () => {
+    const post = (path, mode) => apiPost('/api/ai/' + path).set('Authorization', `Bearer ${token}`)
+      .send({ content: 'Кто запускал инженерные классы?', mode });
+    const fetchMock = vi.spyOn(global, 'fetch').mockRejectedValue(new Error('offline'));
+    vi.stubEnv('YANDEX_API_KEY', 'fixture');
+    try {
+      expect((await post('chat', 'unknown')).status).toBe(400);
+      const first = await post('chat', 'search');
+      expect(first.status).toBe(200);
+      expect(first.body.message.metadata).toMatchObject({ mode: 'search', searchStatus: 'unavailable', matches: [] });
+      const path = 'conversations/' + first.body.conversation.id + '/messages';
+      const second = await post(path, 'search');
+      expect(second.status).toBe(200);
+      expect(second.body.message.metadata.mode).toBe('search');
+      expect(second.body.conversation.id).toBe(first.body.conversation.id);
+    } finally {
+      fetchMock.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('continues an existing conversation when PostgreSQL returns BIGSERIAL ids as strings', async () => {
-    const previousKey = process.env.OPENAI_API_KEY;
+    const previousKey = process.env.YANDEX_API_KEY;
     const realFetch = global.fetch;
-    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.YANDEX_API_KEY = 'test-yandex-key';
     global.fetch = async (_url, options) => {
       const payload = JSON.parse(options.body);
       expect(payload.max_output_tokens).toBe(700);
@@ -1257,15 +1362,15 @@ describe('AI assistant', () => {
       expect(second.body.message.content).toBe('Тестовый ответ ассистента.');
     } finally {
       global.fetch = realFetch;
-      if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
-      else delete process.env.OPENAI_API_KEY;
+      if (previousKey !== undefined) process.env.YANDEX_API_KEY = previousKey;
+      else delete process.env.YANDEX_API_KEY;
     }
   });
 
-  it('returns a readable error when the OpenAI request cannot be completed', async () => {
-    const previousKey = process.env.OPENAI_API_KEY;
+  it('returns a readable error when the Yandex AI request cannot be completed', async () => {
+    const previousKey = process.env.YANDEX_API_KEY;
     const realFetch = global.fetch;
-    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.YANDEX_API_KEY = 'test-yandex-key';
     global.fetch = async () => {
       throw new Error('fetch failed');
     };
@@ -1279,15 +1384,22 @@ describe('AI assistant', () => {
       expect(res.body.error).toContain('Не удалось связаться с AI-ассистентом');
     } finally {
       global.fetch = realFetch;
-      if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
-      else delete process.env.OPENAI_API_KEY;
+      if (previousKey !== undefined) process.env.YANDEX_API_KEY = previousKey;
+      else delete process.env.YANDEX_API_KEY;
     }
   });
 });
 
 describe('Extras', () => {
+  it('rejects enrollment for May 2026 even with a direct API request', async () => {
+    const result = await apiPost('/api/extras/gl/fixture-closed/register').set('Authorization', `Bearer ${token}`).send({
+      employeeName: 'Test', position: 'Директор', schoolName: 'Test',
+    });
+    expect(result.status).toBe(409);
+    expect(result.body.error).toContain('завершена');
+  });
   it('POST/DELETE /api/extras/:category/:eventId/register — регистрирует и отменяет участника', async () => {
-    const reg = await apiPost('/api/extras/gl/gl1/register').set('Authorization', `Bearer ${token}`).send({
+    const reg = await apiPost('/api/extras/gl/fixture-open/register').set('Authorization', `Bearer ${token}`).send({
       employeeName: 'Extra Employee',
       position: 'Директор',
       schoolName: 'Extra School',
@@ -1299,11 +1411,16 @@ describe('Extras', () => {
 
     const list = await apiGet('/api/extras/gl').set('Authorization', `Bearer ${token}`);
     expect(list.status).toBe(200);
-    const item = list.body.items.find((e) => e.id === 'gl1');
+    const item = list.body.items.find((e) => e.id === 'fixture-open');
+    expect(item.alreadyRegistered).toBe(true);
+    const duplicate = await apiPost('/api/extras/gl/fixture-open/register').set('Authorization', `Bearer ${token}`).send({
+      employeeName: 'Other spelling', position: 'Директор', schoolName: 'School',
+    });
+    expect(duplicate.status).toBe(409);
     const registration = item.registrations.find((r) => r.employeeName === 'Extra Employee');
     expect(registration.id).toBeTruthy();
 
-    const cancel = await apiDelete('/api/extras/gl/gl1/registrations/' + registration.id).set('Authorization', `Bearer ${token}`);
+    const cancel = await apiDelete('/api/extras/gl/fixture-open/registrations/' + registration.id).set('Authorization', `Bearer ${token}`);
     expect(cancel.status).toBe(200);
     expect(cancel.body.ok).toBe(true);
   });
@@ -1664,7 +1781,74 @@ describe('MAX integration', () => {
   });
 });
 
+describe('HTTP privacy', () => {
+  it('keeps technical status without exposing mail, messenger, AI or exception details', () => {
+    const log = createRequire(import.meta.url)('../server/logger');
+    const output = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      log.warn('test.delivery', {
+        status: 503, code: 'EPIPE', inputTokens: 21, subject: 'PRIVATE', to: 'PRIVATE@example.test',
+        maxUserId: 123456, model: 'gpt://PRIVATE', message: 'PRIVATE', detail: 'PRIVATE', stack: 'PRIVATE',
+        nested: { password: 'PRIVATE' },
+      });
+      expect(JSON.parse(output.mock.calls[0][0])).toEqual({
+        ts: expect.any(String), level: 'warn', event: 'test.delivery', status: 503, code: 'EPIPE', inputTokens: 21,
+      });
+    } finally { output.mockRestore(); }
+  });
+  it('logs route templates without search terms, upload names or raw invitations', async () => {
+    const lines = [];
+    const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      if (String(chunk).includes('http.request')) lines.push(JSON.parse(String(chunk)));
+      return true;
+    });
+    try {
+      await apiGet('/api/directors?q=PRIVATE_MARKER').set('Authorization', 'Bearer ' + token);
+      await apiGet('/join/PRIVATE_MARKER');
+      await apiGet('/uploads/PRIVATE_MARKER.jpg');
+    } finally {
+      output.mockRestore();
+    }
+    expect(lines.map(item => item.path)).toEqual(['/api/directors/', '/join/:token', '[static or unmatched]']);
+    expect(JSON.stringify(lines)).not.toContain('PRIVATE_MARKER');
+  });
+});
+
 describe('WebSocket', () => {
+  it('does not deliver event details to an open session after its approval is revoked', async () => {
+    const user = await db.prepare(
+      "INSERT INTO users (email,name,password_hash,role,approval_status) VALUES ('ws-audience@example.test','Контроль','-','director','approved') RETURNING id,email,role"
+    ).get();
+    const socket = new WebSocket('ws://127.0.0.1:' + wsPort + '/ws', {
+      headers: { Cookie: 'token=' + encodeURIComponent(signToken(user)) },
+    });
+    const received = [];
+    const nextMessage = () => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout after ' + JSON.stringify(received))), 3000);
+      socket.once('message', raw => {
+        clearTimeout(timer);
+        const data = JSON.parse(raw.toString());
+        received.push(data.type);
+        resolve(data.type);
+      });
+    });
+    try {
+      const ws = await import('../server/ws.js');
+      expect(await nextMessage()).toBe('connected');
+      const allowed = nextMessage();
+      await ws.broadcastAndInsert('event_created', 'Публикация', 'Пробное событие');
+      expect(await allowed).toBe('event_created');
+      await db.prepare("UPDATE users SET approval_status = 'pending' WHERE id = ?").run(user.id);
+      const marker = nextMessage();
+      await ws.broadcastAndInsert('gl_registered', 'Запись', 'Тестовый сотрудник');
+      ws.notifyUser(user.id, 'test_marker', {});
+      expect(await marker).toBe('test_marker');
+      expect(received).not.toContain('gl_registered');
+    } finally {
+      socket.terminate();
+      await db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
+    }
+  });
   it('закрывает соединение без токена', async () => {
     await new Promise((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/ws`);
@@ -1699,10 +1883,10 @@ describe('WebSocket', () => {
 
 describe('Development tracks', () => {
   it('создаёт AI-трек через совместимый запрос Responses API', async () => {
-    const previousKey = process.env.OPENAI_API_KEY;
+    const previousKey = process.env.YANDEX_API_KEY;
     const originalFetch = global.fetch;
     let requestBody;
-    process.env.OPENAI_API_KEY = 'test-openai-key';
+    process.env.YANDEX_API_KEY = 'test-yandex-key';
     global.fetch = async (_url, options) => {
       requestBody = JSON.parse(options.body);
       return {
@@ -1735,8 +1919,8 @@ describe('Development tracks', () => {
       expect(requestBody.temperature).toBeUndefined();
     } finally {
       global.fetch = originalFetch;
-      if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
-      else delete process.env.OPENAI_API_KEY;
+      if (previousKey !== undefined) process.env.YANDEX_API_KEY = previousKey;
+      else delete process.env.YANDEX_API_KEY;
     }
   });
 

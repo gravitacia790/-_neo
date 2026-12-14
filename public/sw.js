@@ -13,6 +13,13 @@ self.addEventListener('push', function (event) {
   } catch (_) {
     payload = {};
   }
+  // Older pushes may already be queued with a personal preview.
+  if (payload && payload.type === 'message_new') {
+    payload = {
+      type: 'message_new', title: 'Новое сообщение', tag: 'message_new',
+      body: 'Откройте «Гравитацию», чтобы прочитать сообщение.', url: '/',
+    };
+  }
   var title = payload.title || 'Гравитация';
   var options = {
     body: payload.body || '',

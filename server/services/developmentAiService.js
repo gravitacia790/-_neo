@@ -1,3 +1,5 @@
+const { redact, safeContext } = require('./aiPrivacy');
+const { requirePermission, central } = require('./aiAccess');
 const { db } = require('../db');
 const logger = require('../logger');
 const { getAiClient, getOutputText } = require('./aiClient');
@@ -5,7 +7,7 @@ const { getAiClient, getOutputText } = require('./aiClient');
 async function loadContext(userId) {
   const row = await db
     .prepare(
-      `SELECT u.name, p.experience, p.interests, p.city, s.name AS school_name, s.useful_experience, s.want_to_know
+      `SELECT p.experience, s.useful_experience, s.want_to_know
        FROM users u
        LEFT JOIN profiles p ON p.user_id = u.id
        LEFT JOIN schools s ON s.user_id = u.id
@@ -14,11 +16,7 @@ async function loadContext(userId) {
     .get(userId);
   if (!row) return '';
   return [
-    'Директор: ' + (row.name || ''),
-    'Школа: ' + (row.school_name || ''),
-    'Город: ' + (row.city || ''),
     'Опыт: ' + (row.experience || ''),
-    'Интересы: ' + (row.interests || ''),
     'Что хочет развивать школа: ' + (row.want_to_know || ''),
     'Полезный опыт школы: ' + (row.useful_experience || ''),
   ]
@@ -53,14 +51,18 @@ function parsePlan(text) {
 }
 
 async function generatePlan(user, request) {
-  const client = getAiClient('AI-наставник');
-  const context = await loadContext(user.id);
+  const client = getAiClient('AI-наставник', 'plan');
+  await requirePermission(user.id, 'plan');
+  const context = central() ? '' : safeContext(await loadContext(user.id));
+  const task = redact(request);
+  await requirePermission(user.id, 'plan');
   let response;
   try {
     response = await client.request(
       'responses',
       {
         model: client.answerModel,
+        topicQuestion: task,
         input:
           'Ты методист и AI-наставник директора школы. Создай реалистичный трек развития на 4 недели. ' +
           'Не выдумывай нормативные требования и не используй персональные данные учеников. ' +
@@ -68,11 +70,12 @@ async function generatePlan(user, request) {
           'Дай 3 или 4 небольших, выполнимых практики: по одной на неделю.\n\nКонтекст директора:\n' +
           context +
           '\n\nЗапрос директора:\n' +
-          request,
+          task,
       },
       30000
     );
-  } catch (_) {
+  } catch (cause) {
+    if (cause.code === 'AI_PRIVACY_BLOCKED') throw cause;
     const error = new Error('Не удалось связаться с AI-наставником. Попробуйте ещё раз.');
     error.status = 503;
     throw error;

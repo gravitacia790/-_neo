@@ -47,6 +47,7 @@
             <div class="community-stats" id="splashStatsStatus" role="status" aria-live="polite" data-loading="true"><span class="stat-dot"></span> Сообщество директоров <span class="stat-count" id="communityCount">Загрузка</span></div>
         </section>
     </main>
+    <div class="pull-refresh" id="pullRefreshIndicator" role="status" aria-live="polite" aria-atomic="true" hidden><span class="pull-refresh__spinner" aria-hidden="true"></span><span class="pull-refresh__label" data-pull-label>Потяните вниз</span></div>
     <div class="main-content" id="mainContent" aria-hidden="true">
         <div class="header">
             <div class="header-brand">
@@ -142,6 +143,7 @@
             </div>
             <div class="nav-sheet__section">
                 <div class="nav-sheet__grid nav-sheet__grid--secondary">
+                    <button type="button" class="page-refresh-button" id="refreshPageBtn">Обновить страницу</button>
                 </div>
             </div>
             <div class="nav-sheet__section nav-sheet__section--admin admin-only" hidden>

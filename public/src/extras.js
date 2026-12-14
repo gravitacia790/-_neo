@@ -1,5 +1,6 @@
 import { API } from './api.js';
 import { openRegistrationModal } from './events-actions.js';
+import { publicationLabel } from './events-ui.js';
 import { confirmDialog, getMaterialTypeLabel, getUiErrorMessage, notify } from './utils.js';
 import { html as h } from './html.js';
   var calendarState = {
@@ -39,8 +40,12 @@ import { html as h } from './html.js';
                 }</li>`;
               })}</ul></div>`
             : '';
-          return h`<div class="new-section-card extra-card" data-id="${event.id}"><h3>${event.title}</h3><p>📅 ${event.date}</p><p>${event.description}</p><button class="save-btn extra-reg-btn" data-action="reg" data-id="${event.id}" data-title="${event.title}">📝 Зарегистрироваться</button>${regList}</div>`;
+          var action = event.registrationClosed || event.alreadyRegistered
+            ? h`<p class="modal-hint">${event.alreadyRegistered ? 'Вы уже записаны' : 'Запись завершена'}</p>`
+            : h`<button class="save-btn extra-reg-btn" data-action="reg" data-id="${event.id}" data-title="${event.title}">📝 Зарегистрироваться</button>`;
+          return h`<div class="new-section-card extra-card" data-id="${event.id}"><h3>${event.title}</h3><p>📅 ${event.date}</p><small>${publicationLabel(event.publishedAt)}</small><p>${event.description}</p>${action}${regList}</div>`;
         });
+        if (!cards.length) cards.push(h`<p class="modal-hint">Открытых программ пока нет.</p>`);
         container.innerHTML = h`<h2 class="tab-title">${titleMap[category]}</h2>${cards}${buildMaterialsHtml(materials)}`;
         bindMaterialFiltersForContainer(container);
         container.querySelectorAll('[data-action="reg"]').forEach(function (btn) {
@@ -67,8 +72,9 @@ import { html as h } from './html.js';
           btn.addEventListener('click', function () {
             confirmDialog({
               title: 'Отменить регистрацию?',
-              message: 'Участник будет удалён из списка.',
-              confirmText: 'Отменить',
+              message: 'Участник будет удалён из списка. Если за эту запись начислены 2 балла по новым правилам, они будут сняты.',
+              cancelText: 'Оставить',
+              confirmText: 'Отменить запись',
             }).then(function (confirmed) {
               if (!confirmed) return;
               API.cancelExtraRegistration(btn.getAttribute('data-category'), btn.getAttribute('data-event-id'), btn.getAttribute('data-registration-id'))
@@ -145,22 +151,19 @@ import { html as h } from './html.js';
           eventsByDay[key].push(item);
         }
         catalogItems.forEach(function (item) {
-          var dm = item.date.match(/^(\d+)\s*[–-]?\d*\s*([а-яё]+)/i) || item.date.match(/^(\d+)\s+([а-яё]+)/i);
-          if (dm) {
-            var d = parseInt(dm[1], 10);
-            var mn = russianMonths[dm[2].toLowerCase()];
-            if (mn !== undefined) {
-              var key = year + '-' + String(mn + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
-              addToDay(key, {
-                source: 'calendar',
-                id: item.id,
-                title: item.title,
-                desc: item.description,
-                dateStr: item.date,
-                registrations: item.registrations || [],
-              });
-            }
-          }
+          var key = toIsoDate(item.date);
+          if (!key) return;
+          addToDay(key, {
+            source: 'calendar',
+            id: item.id,
+            title: item.title,
+            desc: item.description,
+            dateStr: item.date,
+            publishedAt: item.publishedAt,
+            registrationClosed: item.registrationClosed,
+            alreadyRegistered: item.alreadyRegistered,
+            registrations: item.registrations || [],
+          });
         });
         apiEvents.forEach(function (ev) {
           var isoKey = toIsoDate(ev.date);
@@ -171,6 +174,8 @@ import { html as h } from './html.js';
               title: ev.title,
               desc: ev.description,
               dateStr: ev.date,
+              publishedAt: ev.publishedAt,
+              alreadyRegistered: ev.alreadyRegistered,
               creator: ev.creator,
               creatorSchool: ev.creatorSchool,
               max: ev.max,
@@ -234,6 +239,9 @@ import { html as h } from './html.js';
               var count = (ev.registrations || []).length;
               var capacity = ev.max ? ' / ' + ev.max : '';
               var isFull = ev.max && count >= Number(ev.max);
+              var own = ev.registrations.filter(function (reg) {
+                return reg.canCancel && String(reg.registeredBy) === String(API.getUser()?.id);
+              });
               var creator = ev.creator
                 ? h`<div class="cal-detail-creator">👤 ${ev.creator}${ev.creatorSchool ? ' • ' + ev.creatorSchool : ''}</div>`
                 : '';
@@ -244,17 +252,40 @@ import { html as h } from './html.js';
                     )}</span>${m.title}${m.description ? h`<small>${m.description}</small>` : ''}</a>`;
                   })}</div>`
                 : '';
-              return h`<div class="cal-detail-card"><div class="cal-detail-title">${ev.title}</div><div class="cal-detail-date">📅 ${ev.dateStr}</div>${creator}<div class="cal-detail-desc">${ev.desc}</div>${mats}<div class="cal-detail-count">👥 Записалось: ${count}${capacity}</div>${
-                isFull
-                  ? h`<button class="save-btn cal-detail-btn" disabled>Регистрация закрыта</button>`
+              return h`<div class="cal-detail-card"><div class="cal-detail-title">${ev.title}</div><div class="cal-detail-date">📅 ${ev.dateStr}</div><small>${publicationLabel(ev.publishedAt)}</small>${creator}<div class="cal-detail-desc">${ev.desc}</div>${mats}<div class="cal-detail-count">👥 Записалось: ${count}${capacity}</div>${
+                isFull || ev.alreadyRegistered || ev.registrationClosed
+                  ? h`<button class="save-btn cal-detail-btn" disabled>${ev.alreadyRegistered ? 'Вы уже записаны' : 'Регистрация закрыта'}</button>`
                   : h`<button class="save-btn cal-register-btn cal-detail-btn" data-source="${ev.source}" data-id="${ev.id}" data-title="${ev.title}">📝 Зарегистрироваться</button>`
-              }</div>`;
+              }${own.map(function (reg) {
+                return h`<button class="ghost-btn cal-cancel-btn" data-source="${ev.source}" data-id="${ev.id}" data-registration="${reg.id}">Отменить запись · ${reg.employeeName}</button>`;
+              })}</div>`;
             });
             var md = document.createElement('div');
             md.innerHTML = h`<div class="modal-overlay" id="calDetailModal"><div class="modal-content"><button class="close-modal" id="closeCalDetail">✕</button><h2>📅 ${ek}</h2>${cards}</div></div>`;
             document.body.appendChild(md);
             document.getElementById('closeCalDetail').addEventListener('click', function () { md.remove(); });
             md.addEventListener('click', function (e) { if (e.target === md) md.remove(); });
+            md.querySelectorAll('.cal-cancel-btn').forEach(function (btn) {
+              btn.addEventListener('click', async function () {
+                if (!await confirmDialog({
+                  title: 'Отменить регистрацию?',
+                  message: 'Если за эту запись начислены 2 балла по новым правилам, они будут сняты.',
+                  cancelText: 'Оставить',
+                  confirmText: 'Отменить запись',
+                })) return;
+                btn.disabled = true;
+                try {
+                  if (btn.dataset.source === 'published') await API.cancelEventRegistration(btn.dataset.id, btn.dataset.registration);
+                  else await API.cancelExtraRegistration('calendar', btn.dataset.id, btn.dataset.registration);
+                  md.remove();
+                  notify('Регистрация отменена');
+                  renderCalendar();
+                } catch (err) {
+                  btn.disabled = false;
+                  notify(getUiErrorMessage(err, 'Не удалось отменить регистрацию.'));
+                }
+              });
+            });
             md.querySelectorAll('.cal-register-btn').forEach(function (btn) {
               btn.addEventListener('click', function () {
                 var source = btn.getAttribute('data-source');

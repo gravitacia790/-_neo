@@ -83,16 +83,44 @@ export function retryPromise(factory, options) {
   return run();
 }
 
-export function showModal(title, contentHtml) {
+export function showModal(title, contentHtml, initialFocus, returnFocus) {
+  var opener = returnFocus || document.activeElement;
   var overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.innerHTML =
-    '<div class="modal-content"><button class="close-modal">&times;</button><h2 style="margin-bottom: 20px;">' +
+    '<div class="modal-content"><button type="button" aria-label="Закрыть" class="close-modal">&times;</button><h2 style="margin-bottom: 20px;">' +
     escapeHtml(title) +
     '</h2>' +
     contentHtml +
     '</div>';
   document.body.appendChild(overlay);
+  if (initialFocus) {
+    var dialog = overlay.querySelector('.modal-content');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-label', title);
+    overlay.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        overlay.querySelector('.close-modal').click();
+      } else if (e.key === 'Tab') {
+        var items = dialog.querySelectorAll('button:enabled, input:enabled, a[href]');
+        var first = items[0];
+        var last = items[items.length - 1];
+        if (e.target === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
+    });
+    overlay.querySelector(initialFocus).focus();
+    var observer = new MutationObserver(function () {
+      if (overlay.isConnected) return;
+      observer.disconnect();
+      if (document.activeElement === document.body && opener?.isConnected) opener.focus();
+    });
+    observer.observe(document.body, { childList: true });
+  }
   overlay.querySelector('.close-modal').onclick = function () {
     overlay.remove();
   };
@@ -111,7 +139,8 @@ export function confirmDialog(options) {
       '<div class="modal-actions">' +
       '<button class="ghost-btn" type="button" data-dialog-action="cancel">' + escapeHtml(options.cancelText || 'Отмена') + '</button>' +
       '<button class="save-btn" type="button" data-dialog-action="confirm">' + escapeHtml(options.confirmText || 'Подтвердить') + '</button>' +
-      '</div>'
+      '</div>',
+      '[data-dialog-action="cancel"]'
     );
     var settled = false;
     function settle(value) {

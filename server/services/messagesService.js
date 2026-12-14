@@ -39,20 +39,13 @@ async function sendMessage(fromUserId, toUserId, text) {
     toUserId,
     text
   );
-  const sender = await db.prepare('SELECT name FROM users WHERE id = ?').get(fromUserId);
-  const senderName = sender ? sender.name : 'Новый пользователь';
-  notifyUser(toUserId, 'message_new', {
-    fromUserId,
-    toUserId,
-    fromName: senderName,
-    preview: String(text).slice(0, 120),
-  });
+  notifyUser(toUserId, 'message_new', { fromUserId, toUserId });
   await sendPushToUser(toUserId, {
     type: 'message_new',
     title: 'Новое сообщение',
-    body: `${senderName}: ${String(text).slice(0, 120)}`,
+    body: 'Откройте «Гравитацию», чтобы прочитать сообщение.',
     url: '/',
-    tag: `message:${toUserId}`,
+    tag: 'message_new',
   });
   return { ok: true, message: 'Сообщение отправлено' };
 }

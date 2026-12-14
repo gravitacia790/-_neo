@@ -1,3 +1,5 @@
+const { redact, safeContext } = require('./aiPrivacy');
+const { requirePermission, policyVersion, assertExternalAiEnabled, central, topicsOnly } = require('./aiAccess');
 const crypto = require('crypto');
 const { db } = require('../db');
 const directorsService = require('./directorsService');
@@ -75,9 +77,7 @@ function getLexicalMatches(query, sourceText) {
 async function fetchProfileRows(userId) {
   const base = await db
     .prepare(
-      `SELECT u.id, u.name,
-              p.experience, p.interests, p.city,
-              s.name AS school_name, s.address, s.useful_experience, s.want_to_know
+      `SELECT p.experience, s.useful_experience
        FROM users u
        LEFT JOIN profiles p ON p.user_id = u.id
        LEFT JOIN schools s ON s.user_id = u.id
@@ -99,11 +99,11 @@ function buildAiProfileText(parts) {
   const strengths = parts.strengths.map((s) => s.name).join(', ');
   const skills = parts.skills.map((s) => s.name + (s.level ? ' (' + s.level + ')' : '')).join(', ');
   const tags = parts.tags.map((t) => t.tag).join(', ');
+  const school = normalizeText(base.useful_experience);
+  const personal = normalizeText(base.experience);
   return [
-    'Директор: ' + normalizeText(base.name),
-    'Школа: ' + normalizeText(base.school_name),
-    'Город: ' + normalizeText(base.city || base.address),
-    'Может помочь, реализованный опыт: ' + normalizeText(base.useful_experience || base.experience),
+    'Опыт школы: ' + school,
+    personal && normalizeSearchText(school) !== normalizeSearchText(personal) ? 'Личный опыт: ' + personal : '',
     'Профессиональные навыки: ' + normalizeText(skills),
     'Сильные стороны: ' + normalizeText(strengths),
     'Теги опыта: ' + normalizeText(tags),
@@ -112,13 +112,11 @@ function buildAiProfileText(parts) {
     .join('\n');
 }
 
-// Удаляет из уже проиндексированного текста поля, не подтверждающие опыт.
-// Нужно для старых записей индекса, созданных до исключения этих полей
-// (пока администратор не запустил переиндексацию).
+// Only forward experience fields we know, including the legacy experience label.
 function getMatchableText(sourceText) {
   return String(sourceText || '')
     .split('\n')
-    .filter((line) => !/^(Хочет узнать|Личные интересы):/.test(line.trim()))
+    .filter((line) => /^(Опыт школы|Личный опыт|Профессиональные навыки|Сильные стороны|Теги опыта|Может помочь, реализованный опыт):/u.test(line.trim()))
     .join('\n');
 }
 
@@ -126,20 +124,20 @@ async function requestAi(client, path, payload) {
   let response;
   try {
     response = await client.request(path, payload, 25000);
-  } catch (_) {
+  } catch (error) {
+    if (error.code === 'AI_PRIVACY_BLOCKED') throw error;
     const err = new Error('Не удалось связаться с AI-сервисом поиска.');
     err.status = 503;
     throw err;
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const err = new Error((data && data.error && data.error.message) || 'AI-сервис временно недоступен.');
-    err.status = response.status >= 500 ? 503 : 400;
+    const err = new Error('AI-сервис временно недоступен.');
+    err.status = response.status === 429 ? 429 : response.status >= 500 ? 503 : 400;
     logger.warn('ai.provider_failed', {
       path,
       model: payload && payload.model,
       status: response.status,
-      message: err.message,
     });
     throw err;
   }
@@ -191,40 +189,57 @@ function parseEmbeddingJson(value) {
 }
 
 async function reindexDirectorAi(userId) {
-  const client = getAiClient();
+  const client = getAiClient(null, 'index');
   if (!client) return { skipped: true, reason: 'not_configured' };
+  let binding;
+  try {
+    binding = await requirePermission(userId, 'index');
+  } catch (err) {
+    if (!['AI_PERMISSION_REQUIRED', 'EXTERNAL_AI_DISABLED'].includes(err.code)) throw err;
+    return { skipped: true, reason: 'permission_required' };
+  }
   const parts = await fetchProfileRows(userId);
   if (!parts) {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(userId);
     return { indexed: false };
   }
-  const sourceText = buildAiProfileText(parts);
+  const sourceText = safeContext(buildAiProfileText(parts));
+  if (!sourceText) {
+    await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(userId);
+    return { indexed: false, reason: 'empty_profile' };
+  }
   const sourceHash = hashText(sourceText);
   const model = client.profileEmbeddingModel;
   const existing = await db
-    .prepare('SELECT source_hash, embedding_model FROM director_ai_profiles WHERE user_id = ?')
+    .prepare('SELECT source_hash, embedding_model, central_binding FROM director_ai_profiles WHERE user_id = ?')
     .get(userId);
-  if (existing?.source_hash === sourceHash && existing.embedding_model === model) {
+  if (existing?.source_hash === sourceHash && existing.embedding_model === model && existing.central_binding === (binding || null)) {
     return { indexed: false, unchanged: true };
   }
+  await requirePermission(userId, 'index');
   const embedding = await createEmbedding(client, model, sourceText);
-  await db
-    .prepare(
-      `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
-       VALUES (?, ?, ?, ?, ?, NOW())
-       ON CONFLICT (user_id) DO UPDATE SET
-         source_hash = EXCLUDED.source_hash,
-         source_text = EXCLUDED.source_text,
-         embedding_json = EXCLUDED.embedding_json,
-         embedding_model = EXCLUDED.embedding_model,
-         updated_at = NOW()`
-    )
-    .run(userId, sourceHash, sourceText, JSON.stringify(embedding), model);
+  // Lock the current grant until the upsert commits so withdrawal cannot leave a stale index.
+  await db.transaction(async trx => {
+    await requirePermission(userId, 'index', trx);
+    await trx
+      .prepare(
+        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, central_binding, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET
+           source_hash = EXCLUDED.source_hash,
+           source_text = EXCLUDED.source_text,
+           embedding_json = EXCLUDED.embedding_json,
+           embedding_model = EXCLUDED.embedding_model,
+           central_binding = EXCLUDED.central_binding,
+           updated_at = NOW()`
+      )
+      .run(userId, sourceHash, sourceText, JSON.stringify(embedding), model, binding || null);
+  })();
   return { indexed: true };
 }
 
 async function ensureAiIndex() {
-  getAiClient('AI-поиск');
+  getAiClient('AI-поиск', 'index');
   const rows = await db
     .prepare(
       `SELECT id
@@ -234,17 +249,12 @@ async function ensureAiIndex() {
        LIMIT ?`
     )
     .all(MAX_INDEXED_DIRECTORS);
+  let available = 0;
   for (const row of rows) {
-    await reindexDirectorAi(row.id);
+    const result = await reindexDirectorAi(row.id);
+    if (result.indexed || result.unchanged) available++;
   }
-}
-
-function buildDeterministicReason(query, sourceText) {
-  const cleaned = normalizeText(sourceText);
-  const usefulMatch = cleaned.match(/Может помочь, реализованный опыт:\s*([^]+?)(Профессиональные навыки:|Сильные стороны:|$)/);
-  const useful = usefulMatch ? normalizeText(usefulMatch[1]).slice(0, 220) : '';
-  if (useful) return 'В профиле указан близкий реализованный опыт: ' + useful;
-  return 'Профиль близок по смыслу к запросу: ' + normalizeText(query).slice(0, 160);
+  return { available, checked: rows.length };
 }
 
 // ЭТАП 1 двухэтапного анализа: LLM интерпретирует запрос — формулирует
@@ -267,26 +277,34 @@ async function extractIntent(client, query) {
     if (!jsonMatch) return null;
     const parsed = JSON.parse(jsonMatch[0]);
     if (typeof parsed.task !== 'string' || !Array.isArray(parsed.keywords)) return null;
-    const task = normalizeText(parsed.task).slice(0, 300);
+    const task = normalizeText(redact(parsed.task)).slice(0, 300);
     const keywords = parsed.keywords
       .filter((k) => typeof k === 'string' && normalizeText(k).length >= 2)
-      .map((k) => normalizeText(k))
+      .map((k) => normalizeText(redact(k)))
       .slice(0, 15);
     if (!task || !keywords.length) return null;
     return { task, keywords };
-  } catch (err) {
-    logger.warn('ai.intent_failed', { message: err.message });
+  } catch {
+    logger.warn('ai.intent_failed');
     return null;
   }
+}
+
+// Reserve space for both fields when a long school description fills the excerpt.
+function assessmentExcerpt(text) {
+  if (text.length <= 900 || !text.includes('\nЛичный опыт: ')) return text.slice(0, 900);
+  const lines = text.split('\n');
+  const personal = lines.find(line => line.startsWith('Личный опыт: ')).slice(0, 440);
+  const rest = lines.filter(line => !line.startsWith('Личный опыт: '))
+    .sort((a,b) => Number(b.startsWith('Опыт школы:')) - Number(a.startsWith('Опыт школы:'))).join('\n');
+  return personal + '\n' + rest.slice(0, 899 - personal.length);
 }
 
 async function validateRelevantMatches(client, query, intent, matches) {
   if (!matches.length) return [];
   const compact = matches.map((match, index) => ({
     rank: index + 1,
-    name: match.director.name,
-    school: match.director.school,
-    source: match.sourceText.slice(0, 900),
+    source: assessmentExcerpt(match.sourceText),
   }));
   const data = await requestAi(client, 'responses', {
     model: client.answerModel,
@@ -296,6 +314,7 @@ async function validateRelevantMatches(client, query, intent, matches) {
       'Ставь relevant=true только если в source явно есть РЕАЛИЗОВАННЫЙ опыт, навык, тег или решённая задача, близкие к запросу. ' +
       'ВАЖНО: поля «Хочет узнать» и «Личные интересы» означают, что кандидат сам ищет этот опыт и НЕ обладает им — совпадение только по ним даёт relevant=false. ' +
       'Если связь слабая, общая или кандидат просто похож по профессии, ставь relevant=false. ' +
+      'В причине указывай источник: личный опыт директора, практика школы или указанный навык. Не приписывай директору лично результаты команды. ' +
       'Не выдумывай факты и не добавляй кандидатов, которых нет в списке. ' +
       'Ответ верни строго JSON массивом объектов {"rank": number, "relevant": boolean, "reason": string}. ' +
       'reason для relevant=true должен коротко объяснять, какой опыт совпал. Для relevant=false reason можно оставить пустым.\n\n' +
@@ -303,58 +322,105 @@ async function validateRelevantMatches(client, query, intent, matches) {
       (intent ? '\nИнтерпретация задачи: ' + intent.task + '\nКлючевые темы: ' + intent.keywords.join(', ') : '') +
       '\n\nКандидаты:\n' + JSON.stringify(compact),
   });
-  const outputText = getOutputText(data);
-  try {
-    const parsed = JSON.parse(outputText);
-    if (Array.isArray(parsed)) return parsed;
-  } catch (_) {
-    // fall back below
+  const text = getOutputText(data).trim();
+  const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const parsed = JSON.parse(fenced ? fenced[1] : text);
+  if (!Array.isArray(parsed)) throw new Error('Invalid candidate list');
+  const seen = new Set();
+  for (const item of parsed) {
+    if (!Number.isInteger(item?.rank) || item.rank < 1 || item.rank > matches.length ||
+        seen.has(item.rank) || typeof item.relevant !== 'boolean' ||
+        (item.reason !== undefined && typeof item.reason !== 'string') ||
+        (item.relevant && !item.reason?.trim())) {
+      throw new Error('Invalid candidate assessment');
+    }
+    seen.add(item.rank);
   }
-  return [];
+  return parsed;
+}
+
+async function localMatches(viewer, query) {
+  await requirePermission(viewer.id, 'search');
+  const rows = await db.prepare(
+    `SELECT u.id, p.experience, s.useful_experience
+     FROM users u LEFT JOIN profiles p ON p.user_id=u.id LEFT JOIN schools s ON s.user_id=u.id
+     LEFT JOIN ai_exclusions x ON x.user_id=u.id AND x.purpose='index'
+     WHERE u.role='director' AND u.approval_status='approved' AND u.id <> ? AND x.user_id IS NULL
+     ORDER BY u.id`
+  ).all(viewer.id);
+  const ranked = rows.map(row => {
+    const personal = getLexicalMatches(query, row.experience);
+    const school = getLexicalMatches(query, row.useful_experience);
+    return { id: row.id, score: new Set([...personal, ...school]).size,
+      reason: personal.length ? 'Совпадение в личном опыте директора' : 'Совпадение в практике школы' };
+  }).filter(item => item.score).sort((a,b) => b.score - a.score).slice(0, AI_RESULT_LIMIT);
+  const matches = [];
+  for (const item of ranked) {
+    const result = await directorsService.getDirectorById(viewer, item.id);
+    if (result?.director) matches.push({ director: result.director, reason: item.reason, score: item.score / getMeaningfulTerms(query).length });
+  }
+  return { query, intent: null, matches };
 }
 
 async function searchDirectors(viewer, query) {
-  const q = normalizeText(query).slice(0, 1000);
+  const q = normalizeText(redact(query)).slice(0, 1000);
   if (q.length < 8) {
     const err = new Error('Опишите задачу чуть подробнее.');
     err.status = 400;
     throw err;
   }
-  const client = getAiClient('AI-поиск');
-  const rows = await db
+  if (topicsOnly()) return localMatches(viewer, q);
+  const client = getAiClient('AI-поиск', 'search');
+  assertExternalAiEnabled('index');
+  const binding = await requirePermission(viewer.id, 'search');
+  const rows = central() ? await db.prepare(
+    `SELECT aip.user_id, aip.source_text, aip.embedding_json
+     FROM director_ai_profiles aip JOIN users u ON u.id = aip.user_id
+     LEFT JOIN ai_exclusions x ON x.user_id = u.id AND x.purpose = 'index'
+     WHERE x.user_id IS NULL AND aip.central_binding = ? AND u.role = 'director'
+       AND u.approval_status = 'approved' AND u.id <> ? AND aip.embedding_model = ?`
+  ).all(binding, viewer.id, client.profileEmbeddingModel) : await db
     .prepare(
       `SELECT aip.user_id, aip.source_text, aip.embedding_json
        FROM director_ai_profiles aip
        JOIN users u ON u.id = aip.user_id
+       JOIN ai_permissions p ON p.user_id = u.id AND p.purpose = 'index' AND p.policy_version = ?
+         AND p.revoked_at IS NULL AND p.granted_at <= NOW()
        WHERE u.role = 'director' AND u.approval_status = 'approved' AND u.id <> ?
-         AND aip.embedding_model = ?`
+         AND aip.embedding_model = ? AND aip.central_binding IS NULL`
     )
-    .all(viewer.id, client.profileEmbeddingModel);
-  if (!rows.length) {
+    .all(policyVersion(), viewer.id, client.profileEmbeddingModel);
+  // Check older profiles before sending even the query. Unrecognised fields and
+  // sensitive profiles cannot serve as evidence for recommending a colleague.
+  const eligible = [];
+  for (const [index, row] of rows.entries()) {
+    // Give other requests time to run during a large local catalogue scan.
+    if (index && index % 25 === 0) await new Promise(resolve => setImmediate(resolve));
+    const sourceText = safeContext(getMatchableText(row.source_text));
+    if (sourceText.trim()) eligible.push({ userId: row.user_id, sourceText, embeddingJson: row.embedding_json });
+  }
+  if (!eligible.length) {
     const err = new Error('AI-индекс ещё не подготовлен. Администратору нужно запустить переиндексацию профилей.');
     err.status = 409;
     throw err;
   }
 
   // Этап 1: понять задачу и расширить её синонимами. При сбое используем исходный запрос.
+  await requirePermission(viewer.id, 'search');
   const intent = await extractIntent(client, q);
   const semanticQuery = intent ? q + '\nЗадача: ' + intent.task + '\nТемы: ' + intent.keywords.join(', ') : q;
   const lexicalQuery = intent ? q + ' ' + intent.keywords.join(' ') : q;
 
   // Этап 2: семантическое ранжирование по расширенному запросу.
+  await requirePermission(viewer.id, 'search');
   const queryEmbedding = await createEmbedding(client, client.queryEmbeddingModel, semanticQuery);
-  const ranked = rows
-    .map((row) => {
-      const embedding = parseEmbeddingJson(row.embedding_json);
-      const matchableText = getMatchableText(row.source_text);
-      const lexicalMatches = getLexicalMatches(lexicalQuery, matchableText);
-      return {
-        userId: row.user_id,
-        sourceText: matchableText,
-        score: cosineSimilarity(queryEmbedding, embedding),
-        lexicalMatches,
-      };
-    })
+  const ranked = eligible
+    .map(({ userId, sourceText, embeddingJson }) => ({
+      userId,
+      sourceText,
+      score: cosineSimilarity(queryEmbedding, parseEmbeddingJson(embeddingJson)),
+      lexicalMatches: getLexicalMatches(lexicalQuery, sourceText),
+    }))
     .filter((row) => row.score >= AI_MIN_SCORE || row.lexicalMatches.length)
     .sort((a, b) => (b.score + b.lexicalMatches.length * AI_LEXICAL_BOOST) - (a.score + a.lexicalMatches.length * AI_LEXICAL_BOOST))
     .slice(0, AI_CANDIDATE_LIMIT);
@@ -367,50 +433,27 @@ async function searchDirectors(viewer, query) {
         director: result.director,
         score: Number(item.score.toFixed(4)),
         sourceText: item.sourceText,
-        lexicalMatches: item.lexicalMatches,
-        reason: item.lexicalMatches.length
-          ? 'В профиле есть прямое совпадение по теме: ' + item.lexicalMatches.join(', ')
-          : buildDeterministicReason(q, item.sourceText),
       });
     }
   }
 
-  let validations = [];
-  let validationError = null;
+  // Similarity selects candidates only. A card requires a positive assessment.
+  for (const item of matches) await requirePermission(item.director.id, 'index');
+  await requirePermission(viewer.id, 'search');
+  let validations;
   try {
     validations = await validateRelevantMatches(client, q, intent, matches);
-  } catch (err) {
-    validationError = err;
-    logger.warn('ai.validation_failed', { message: err.message });
+  } catch {
+    logger.warn('ai.validation_failed');
+    const error = new Error('Не удалось проверить опыт коллег. Попробуйте позже или откройте раздел «Все».');
+    error.status = 503;
+    throw error;
   }
-  let relevantMatches = [];
-  const rejectedIds = new Set();
-  validations.forEach((item) => {
-    const match = matches[Number(item.rank) - 1];
-    if (!match) return;
-    if (item.relevant !== true) {
-      rejectedIds.add(match.director.id);
-      return;
-    }
-    if (item.reason) match.reason = normalizeText(item.reason).slice(0, 500);
-    relevantMatches.push(match);
-  });
-  // Лексическое совпадение возвращает кандидата, только если валидатор
-  // его явно НЕ отклонил (раньше отказ LLM перебивался, что давало
-  // ложные рекомендации с уверенной подписью).
-  matches.forEach((match) => {
-    if (!match.lexicalMatches || !match.lexicalMatches.length) return;
-    if (rejectedIds.has(match.director.id)) return;
-    if (relevantMatches.some((item) => item.director.id === match.director.id)) return;
-    relevantMatches.push(match);
-  });
-  if (validationError && !relevantMatches.length) {
-    throw validationError;
-  }
-  if (!validations.length && !relevantMatches.length) {
-    relevantMatches = matches.filter((match) => match.score >= Math.max(AI_MIN_SCORE, 0.35));
-  }
-  relevantMatches = relevantMatches.slice(0, AI_RESULT_LIMIT);
+  const relevantMatches = validations
+    .filter((item) => item.relevant)
+    .sort((a, b) => a.rank - b.rank)
+    .slice(0, AI_RESULT_LIMIT)
+    .map((item) => ({ ...matches[item.rank - 1], reason: normalizeText(item.reason).slice(0, 500) }));
 
   await db
     .prepare('INSERT INTO ai_search_logs (user_id, query, matched_director_ids) VALUES (?, ?, ?)')

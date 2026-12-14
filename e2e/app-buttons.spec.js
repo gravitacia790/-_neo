@@ -15,16 +15,6 @@ async function openMoreTab(page, tab) {
   await expect(page.locator('#' + tab + '.active')).toBeVisible();
 }
 
-async function submitRegistration(page) {
-  const modal = page.locator('.modal-overlay').last();
-  await expect(modal.locator('#registrationForm')).toBeVisible();
-  await modal.locator('#regParticipantSchool').fill('E2E School');
-  await modal.locator('#regParticipantPhone').fill('+7 (999) 000-00-01');
-  await modal.locator('#regParticipantCity').fill('Moscow');
-  await modal.locator('#registrationSubmitBtn').click();
-  await expect(modal).toBeHidden();
-}
-
 async function registerOrLogin(page) {
   await registerDirector(page);
 }
@@ -113,6 +103,10 @@ test.describe('UI buttons DB flows', () => {
     await openMoreTab(page, 'profile');
     await expect(page.locator('#profile.active #saveProfileBtn')).toBeVisible();
     await page.fill('#directorPhone', '+7 (999) 111-22-33');
+    await expect(page.locator('#profile .strength-name')).toHaveValue('');
+    await expect(page.locator('#profile .skill-name')).toHaveValue('');
+    await page.fill('#profile .strength-name', 'Переговоры');
+    await page.fill('#profile .skill-name', 'Наставничество');
     await page.fill('#uniqueExperience', 'E2E уникальный опыт');
     await page.fill('#personalInterests', 'E2E интересы');
     await page.click('#saveProfileBtn');
@@ -137,18 +131,30 @@ test.describe('UI buttons DB flows', () => {
     await expect(page.locator('#schoolView')).toContainText('E2E School');
   });
 
-  test('extras and calendar buttons execute full click path', async ({ page, context }) => {
+  test('removed programs and expert examples stay unavailable', async ({ page, context }) => {
     await registerOrLogin(page);
 
+    await openTopTab(page, 'expert');
+    await expect(page.locator('#expert')).toContainText('Публикаций пока нет');
+    await expect(page.locator('#expert .expert-card')).toHaveCount(0);
     await openTopTab(page, 'gl');
-    await expect(page.locator('#gl [data-action="reg"]').first()).toBeVisible();
-    await page.locator('#gl [data-action="reg"]').first().click();
-    await submitRegistration(page);
-
+    await expect(page.locator('#gl')).toContainText('Открытых программ пока нет');
     await openMoreTab(page, 'internship');
-    await expect(page.locator('#internship [data-action="reg"]').first()).toBeVisible();
-    await page.locator('#internship [data-action="reg"]').first().click();
-    await submitRegistration(page);
+    await expect(page.locator('#internship')).toContainText('Открытых программ пока нет');
+    const csrf = (await page.context().cookies()).find((c) => c.name === 'csrf').value;
+    for (const [category, id] of [
+      ['gl', 'gl2'],
+      ['internship', 'int1'],
+      ['calendar', 'cal1'],
+    ]) {
+      const url = '/api/extras/' + category;
+      expect((await (await page.request.get(url)).json()).items).toEqual([]);
+      expect(
+        (
+          await page.request.post(url + '/' + id + '/register', { headers: { 'X-CSRF-Token': csrf }, data: {} })
+        ).status()
+      ).toBe(404);
+    }
 
     await openTopTab(page, 'calendar');
     await expect(page.locator('#calendar .cal-nav[data-dir="next"]')).toBeVisible();
@@ -173,6 +179,13 @@ test.describe('UI buttons DB flows', () => {
     await page.fill('#loginPassword', 'demo1234');
     await page.click('#doLoginBtn');
     await expect(page.locator('#directors.active')).toBeVisible();
+    const csrf = (await page.context().cookies()).find((c) => c.name === 'csrf').value;
+    const created = await page.request.post('/api/events', {
+      headers: { 'X-CSRF-Token': csrf },
+      data: { title: 'Практикум спикера', date: '2020-01-02', description: 'Учебный пример', isSpeaker: true },
+    });
+    expect(created.ok()).toBeTruthy();
+    const { event } = await created.json();
     await page.click('#logoutBtn');
 
     await page.click('#loginBtn');
@@ -187,6 +200,38 @@ test.describe('UI buttons DB flows', () => {
     await adminBtn.click();
     await expect(page.locator('#admin [data-admin-panel="overview"].active')).toBeVisible();
     await expect(page.locator('#admin .admin-metric-grid')).toBeVisible();
+    const features = [];
+    await page.route('**/api/ai/control', async (route) => {
+      if (route.request().method() === 'PUT') features.push(route.request().postDataJSON().features);
+      await route.fulfill({
+        json: {
+          central: true,
+          configured: true,
+          allowed: ['advice', 'index', 'search', 'plan'],
+          features: features.at(-1) || [],
+          revision: features.length,
+        },
+      });
+    });
+    await page.click('[data-admin-section="ai-control"]');
+    const settings = page.locator('.admin-ai');
+    await expect(settings.locator('[value="search"]')).toBeDisabled();
+    await settings.locator('[value="advice"]').check();
+    await settings.locator('[data-save]').click();
+    await page.locator('[data-dialog-action="confirm"]').click();
+    await expect(settings.getByRole('status')).toHaveText('Настройки сохранены.');
+    await settings.locator('[data-stop]').click();
+    await expect(settings.getByRole('status')).toHaveText('Все функции выключены.');
+    expect(features).toEqual([['advice'], []]);
+    await page.click('#adminTabs [data-admin-section="events"]');
+    const confirm = page.locator('.confirm-speaker-btn[data-id="' + event.id + '"]');
+    await confirm.click();
+    await page.locator('[data-dialog-action="cancel"]').click();
+    await expect(confirm).toBeEnabled();
+    await confirm.click();
+    await page.locator('[data-dialog-action="confirm"]').click();
+    await expect(page.locator('#admin [data-admin-panel="events"]')).toContainText('Выступление подтверждено');
+    await expect(confirm).toHaveCount(0);
   });
 
   test('mobile more button opens and closes sheet', async ({ browser }) => {

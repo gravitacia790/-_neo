@@ -125,6 +125,13 @@ export function initPhotoUpload() {
   });
 }
 
+function pointsLabel(value) {
+  var n = Math.abs(value);
+  var word = n % 100 >= 11 && n % 100 <= 14 ? 'баллов' : n % 10 === 1 ? 'балл' :
+    n % 10 >= 2 && n % 10 <= 4 ? 'балла' : 'баллов';
+  return value + ' ' + word;
+}
+
 export function updateProfileRatingDisplay() {
   var container = document.getElementById('ratingDisplay');
   if (!container) return;
@@ -132,12 +139,17 @@ export function updateProfileRatingDisplay() {
     .then(function (data) {
       var acts = data.activities.length
         ? data.activities.map(function (a) {
-            return html`<div class="activity-item">+${a.points} баллов: ${a.description}<br><small>${a.date}</small></div>`;
+            return html`<div class="activity-item">${a.points > 0 ? '+' : ''}${pointsLabel(a.points)} · ${a.description}<br><small>${a.date}</small></div>`;
           })
         : html`<div>Нет активностей</div>`;
       setHtml(
         container,
-        html`<div class="info-section"><h4>⭐ Мой рейтинг: ${data.totalScore} баллов</h4><div class="checkbox-label" style="margin-top: 8px;"><input type="checkbox" id="ratingPublicToggle"${data.public ? ' checked' : ''}><label for="ratingPublicToggle">Рейтинг доступен для всех директоров</label></div><div style="margin-top: 12px;"><strong>История активности:</strong></div><div id="activitiesList">${acts}</div></div>`
+        html`<div class="info-section"><h4>⭐ Мой рейтинг: ${pointsLabel(data.totalScore)}</h4>
+        <details><summary>Как начисляются баллы</summary>
+          <p>За заполнение опыта, навыков или сильных сторон — 5 баллов один раз. За создание мероприятия — 10. За выступление после подтверждения администратором — 15.</p>
+          <p>За запись — 2 балла. При отмене снимаются баллы за эту запись. Начисления до изменения правил сохраняются.</p>
+        </details>
+        <div class="checkbox-label" style="margin-top: 8px;"><input type="checkbox" id="ratingPublicToggle"${data.public ? ' checked' : ''}><label for="ratingPublicToggle">Рейтинг доступен для всех директоров</label></div><div style="margin-top: 12px;"><strong>История активности:</strong></div><div id="activitiesList">${acts}</div></div>`
       );
       var toggle = document.getElementById('ratingPublicToggle');
       if (toggle) {

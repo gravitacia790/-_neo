@@ -1,4 +1,15 @@
 /* Admin panel styles split from main bundle */
+.admin-ai { max-width: 680px; padding: 12px 0; line-height: 1.5; }
+.admin-ai fieldset { border: 1px solid #dedde4; border-radius: 14px; padding: 12px; }
+.admin-ai legend, .admin-ai strong { font-weight: 700; color: var(--charcoal); }
+.admin-ai label { display: flex; gap: 12px; padding: 12px 0; font-size: .9rem; }
+.admin-ai label + label { border-top: 1px solid #dedde4; }
+.admin-ai input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--crimson); }
+.admin-ai strong { display: block; }
+.admin-ai-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.admin-ai-actions button { width: auto; margin: 0; min-height: 44px; }
+.admin-ai-actions button:disabled { opacity: .5; }
+.admin-ai [role="status"] { color: var(--crimson); font-weight: 600; }
 
 .admin-table {
   width: 100%;

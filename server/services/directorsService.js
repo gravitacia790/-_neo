@@ -49,7 +49,8 @@ async function buildDirectorSearchText(userId) {
     row.school_name,
     row.address,
     row.city,
-    row.useful_experience || row.experience,
+    row.useful_experience,
+    row.experience,
     row.want_to_know,
     row.interests,
     strengths.map((s) => s.name).join(' '),
@@ -63,9 +64,13 @@ async function buildDirectorSearchText(userId) {
 
 async function reindexDirector(userId) {
   const content = await buildDirectorSearchText(userId);
-  await db.prepare('DELETE FROM director_search WHERE user_id = ?').run(userId);
-  if (!content) return;
-  await db.prepare('INSERT INTO director_search (user_id, content) VALUES (?, ?)').run(userId, content);
+  if (!content) {
+    await db.prepare('DELETE FROM director_search WHERE user_id = ?').run(userId);
+    return;
+  }
+  await db.prepare(
+    'INSERT INTO director_search (user_id, content) VALUES (?, ?) ON CONFLICT (user_id) DO UPDATE SET content = EXCLUDED.content'
+  ).run(userId, content);
 }
 
 async function serializeDirector(row, viewer, preloaded) {
@@ -98,6 +103,7 @@ async function serializeDirector(row, viewer, preloaded) {
     phone: canSeePhone ? row.phone || null : null,
     phoneRequestStatus,
     telegram: row.telegram || null,
+    schoolExperience: row.useful_experience || '',
     useful: row.useful_experience || row.experience || '',
     wantToKnow: row.want_to_know || '',
     isMentor: !!row.is_mentor,
@@ -117,28 +123,28 @@ async function serializeDirector(row, viewer, preloaded) {
 }
 
 function buildSearchClause(q) {
-  if (!q) return { sql: '', params: [] };
-  const cleanedParts = q
+  const parts = [...new Set((q || '').toString().trim().slice(0, 200).toLowerCase().replace(/ё/g, 'е')
     .split(/\s+/)
     .map((part) => part.replace(/["']/g, '').trim())
-    .filter(Boolean);
-  if (!cleanedParts.length) return { sql: '', params: [] };
+    .filter(Boolean))];
+  if (!parts.length) return { sql: '', params: [] };
 
-  const likePattern = '%' + cleanedParts.join('%') + '%';
+  // Explicit Cyrillic folding also works with PostgreSQL's C locale.
+  const normalized = (field) => `strpos(translate(lower(COALESCE(${field}, '')),
+    'АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯЁё', 'абвгдежзийклмнопрстуфхцчшщъыьэюяее'), ?) > 0`;
+  const fields = ['u.name', 's.name', 's.address', 'p.city', 's.useful_experience',
+    'p.experience', 's.want_to_know', 'p.interests'];
+  // Each word may occur in a different field. The index is optional.
+  const conditions = fields.map(normalized).concat([
+    `u.id IN (SELECT user_id FROM director_search WHERE ${normalized('content')})`,
+    `u.id IN (SELECT user_id FROM profile_strengths WHERE ${normalized('name')})`,
+    `u.id IN (SELECT user_id FROM profile_skills WHERE ${normalized('name')})`,
+    `u.id IN (SELECT user_id FROM profile_tags WHERE ${normalized('tag')})`,
+  ]);
 
   return {
-    sql:
-      ' AND (' +
-      'u.id IN (SELECT user_id FROM director_search WHERE lower(content) LIKE lower(?)) ' +
-      'OR lower(u.name) LIKE lower(?) ' +
-      'OR lower(COALESCE(s.name, \'\')) LIKE lower(?) ' +
-      'OR lower(COALESCE(s.address, \'\')) LIKE lower(?) ' +
-      'OR lower(COALESCE(p.city, \'\')) LIKE lower(?) ' +
-      'OR lower(COALESCE(s.useful_experience, p.experience, \'\')) LIKE lower(?) ' +
-      'OR lower(COALESCE(s.want_to_know, \'\')) LIKE lower(?) ' +
-      'OR lower(COALESCE(p.interests, \'\')) LIKE lower(?)' +
-      ')',
-    params: [likePattern, likePattern, likePattern, likePattern, likePattern, likePattern, likePattern, likePattern],
+    sql: parts.map(() => ' AND (' + conditions.join(' OR ') + ')').join(''),
+    params: parts.flatMap((part) => conditions.map(() => part)),
   };
 }
 
@@ -288,6 +294,7 @@ async function listMentors(viewer, query = {}) {
 async function listFavorites(viewer, query) {
   var sort = (query && query.sort) || 'recent';
   var orderBy = sort === 'name' ? 'u.name ASC, u.id ASC' : 'f.created_at DESC, u.name ASC, u.id ASC';
+  const search = buildSearchClause(query && query.q);
   const rows = await db
     .prepare(
       `SELECT u.id, u.email, u.name, u.phone, u.phone_public, u.role,
@@ -301,9 +308,9 @@ async function listFavorites(viewer, query) {
        LEFT JOIN schools s ON s.user_id = u.id
        LEFT JOIN ratings r ON r.user_id = u.id
         WHERE f.user_id = ? AND u.role = 'director' AND u.approval_status = 'approved'
-       ORDER BY ` + orderBy
+       ` + search.sql + ' ORDER BY ' + orderBy
     )
-    .all(viewer.id);
+    .all(viewer.id, ...search.params);
   const favoriteMap = {};
   const favoriteMeta = {};
   rows.forEach((row) => {

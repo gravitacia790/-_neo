@@ -1,5 +1,6 @@
 import { formatAdminDate, getAudienceLabel, getEventStatusLabel, getMaterialCategoryLabel, getMaterialTypeIcon, uniqueSorted } from './logic.js';
 import { getMaterialTypeLabel } from '../utils.js';
+import { publicationLabel } from '../events-ui.js';
 import { html as h, raw } from '../html.js';
 
 export function getAdminSectionRegistry(data) {
@@ -18,6 +19,7 @@ export function getAdminSectionRegistry(data) {
     { id: 'registrations', label: 'Регистрации', render: function () { return buildRegistrationsSection(data.registrations); } },
     { id: 'materials', label: 'Материалы', render: function () { return buildMaterialsSection(data.materials, data.events); } },
     { id: 'broadcasts', label: 'Рассылки', render: function () { return buildBroadcastsSection(data.events, data.announcements); } },
+    { id: 'ai-control', label: 'Яндекс AI', render: () => h`<section class="admin-section" data-admin-panel="ai-control"></section>` },
   ];
 }
 
@@ -186,8 +188,12 @@ export function buildDirectorsSection(users) {
 export function buildEventsSection(events) {
   var rows = events.length
     ? events.map(function (ev) {
-        return h`<tr><td>${ev.title}</td><td>${ev.date || '—'}</td><td>${getEventStatusLabel(ev.status)}</td><td>${ev.creator || '—'}${
+        return h`<tr><td>${ev.title}<br><small>${publicationLabel(ev.createdAt)}</small></td><td>${ev.date || '—'}</td><td>${getEventStatusLabel(ev.status)}</td><td>${ev.creator || '—'}${
           ev.creatorEmail ? h`<br><small>${ev.creatorEmail}</small>` : ''
+        }${
+          ev.canConfirmSpeaker
+            ? h`<br><button class="ghost-btn confirm-speaker-btn" data-id="${ev.id}">Подтвердить выступление</button>`
+            : ev.speakerRequested ? h`<br><small>${ev.speakerConfirmed ? 'Выступление подтверждено' : 'Выступление заявлено'}</small>` : ''
         }</td><td>${ev.registrationsCount}</td><td>${ev.max || '—'}</td><td><button class="ghost-btn edit-event-btn" data-id="${ev.id}">Редактировать</button> <button class="ghost-btn view-participants-btn" data-event-key="event:${ev.id}">Участники</button> <button class="ghost-btn export-event-participants-btn" data-event-key="event:${ev.id}">CSV участников</button> <button class="ghost-btn archive-event-btn" data-id="${ev.id}">В архив</button></td></tr>`;
       })
     : h`<tr><td colspan="7" class="list-state">Мероприятий пока нет. Создайте первое событие в разделе «Мероприятия».</td></tr>`;

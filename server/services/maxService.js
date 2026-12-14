@@ -22,7 +22,7 @@ function botName() {
 // Отправка сообщения пользователю: POST /messages?user_id=<id>, токен в заголовке Authorization.
 async function sendMaxMessage(maxUserId, text) {
   if (!maxConfigured()) {
-    logger.warn('max.send_skipped_no_token', { maxUserId });
+    logger.warn('max.send_skipped_no_token');
     return { sent: false, reason: 'not_configured' };
   }
   if (!maxUserId) return { sent: false, reason: 'no_recipient' };
@@ -38,11 +38,11 @@ async function sendMaxMessage(maxUserId, text) {
       body: JSON.stringify({ text }),
     });
     if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      logger.warn('max.send_failed', { status: res.status, detail: detail.slice(0, 200) });
+      await res.body?.cancel?.().catch(() => {});
+      logger.warn('max.send_failed', { status: res.status });
       return { sent: false, reason: `http_${res.status}` };
     }
-    logger.info('max.message_sent', { maxUserId });
+    logger.info('max.message_sent');
     return { sent: true };
   } catch (err) {
     logger.warn('max.send_error', { message: err.message });
@@ -109,7 +109,7 @@ async function handleBotStarted(payload, maxUser) {
   await db.prepare('UPDATE max_link_tokens SET used = 1 WHERE id = ?').run(row.id);
 
   await sendMaxMessage(maxUserId, 'Аккаунт MAX успешно привязан к «Гравитации». Сюда будут приходить коды и уведомления.');
-  logger.info('max.account_linked', { userId: row.user_id, maxUserId });
+  logger.info('max.account_linked');
   return { ok: true };
 }
 

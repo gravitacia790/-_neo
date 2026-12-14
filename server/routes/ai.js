@@ -5,8 +5,22 @@ const adminRequired = require('../middleware/adminRequired');
 const { safe } = require('../middleware/safe');
 const aiSearchService = require('../services/aiSearchService');
 const aiAssistantService = require('../services/aiAssistantService');
+const { enabled, central, status, setControl, topicsOnly } = require('../services/aiAccess');
 
 const router = express.Router();
+
+router.get('/control', authRequired, adminRequired, safe('ai')(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await status());
+}));
+
+router.put('/control', authRequired, adminRequired, safe('ai')(async (req, res) => {
+  const data = z.object({
+    revision: z.number().int().nonnegative(),
+    features: z.array(z.enum(['advice', 'index', 'search', 'plan'])).max(4),
+  }).strict().safeParse(req.body);
+  if (!data.success) return res.status(400).json({ error: 'Некорректные настройки ИИ.' });
+  res.json(await setControl(req.user.id, data.data.revision, data.data.features));
+}));
 
 const searchSchema = z.object({
   query: z.string().min(8).max(1000),
@@ -17,12 +31,12 @@ const conversationSchema = z.object({
 });
 
 const messageSchema = z.object({
+  mode: z.enum(['advice', 'search']).optional(),
   content: z.string().min(2).max(4000),
 });
 
-const chatSchema = z.object({
+const chatSchema = messageSchema.extend({
   conversationId: z.coerce.number().int().positive().nullable().optional(),
-  content: z.string().min(2).max(4000),
 });
 
 function parseId(value) {
@@ -34,7 +48,31 @@ router.get(
   '/conversations',
   authRequired,
   safe('ai')(async (req, res) => {
-    res.json({ conversations: await aiAssistantService.listConversations(req.user.id) });
+    const features = central() ? (await status()).features : null;
+    const modes = features?.filter(key => key === 'search' || key === 'advice');
+    const adviceOnly = modes ? modes.length === 1 && modes[0] === 'advice' : enabled('advice') && !(enabled('search') && enabled('index'));
+    res.json({ conversations: await aiAssistantService.listConversations(req.user.id), adviceOnly, modes, topicsOnly: topicsOnly() });
+  })
+);
+
+router.delete(
+  '/conversations/:id',
+  authRequired,
+  safe('ai')(async (req, res) => {
+    const id = parseId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Некорректный идентификатор разговора' });
+    const deleted = await aiAssistantService.deleteConversation(req.user.id, id);
+    if (!deleted) return res.status(404).json({ error: 'Разговор не найден' });
+    res.json({ deleted });
+  })
+);
+
+router.delete(
+  '/conversations',
+  authRequired,
+  safe('ai')(async (req, res) => {
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'Подтвердите очистку истории' });
+    res.json({ deleted: await aiAssistantService.clearConversations(req.user.id) });
   })
 );
 
@@ -69,9 +107,9 @@ router.post(
     const parsed = messageSchema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'Напишите сообщение подробнее' });
     try {
-      res.json(await aiAssistantService.sendMessage(req.user, id, parsed.data.content));
+      res.json(await aiAssistantService.sendMessage(req.user, id, parsed.data.content, parsed.data.mode));
     } catch (err) {
-      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен' });
+      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен', conversationId: err.conversationId });
     }
   })
 );
@@ -83,9 +121,9 @@ router.post(
     const parsed = chatSchema.safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'Напишите сообщение подробнее' });
     try {
-      res.json(await aiAssistantService.sendMessage(req.user, parsed.data.conversationId || null, parsed.data.content));
+      res.json(await aiAssistantService.sendMessage(req.user, parsed.data.conversationId || null, parsed.data.content, parsed.data.mode));
     } catch (err) {
-      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен' });
+      res.status(err.status || 500).json({ error: err.message || 'AI-ассистент временно недоступен', conversationId: err.conversationId });
     }
   })
 );
@@ -118,12 +156,20 @@ router.post(
   adminRequired,
   safe('ai')(async (req, res) => {
     try {
-      await aiSearchService.ensureAiIndex();
-      res.json({ ok: true });
+      const counts = await aiSearchService.ensureAiIndex();
+      res.json({ ok: true, ...counts });
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message || 'AI-индекс временно недоступен' });
     }
   })
 );
+
+// A withdrawal must remain possible even when the external provider is disabled.
+router.delete('/permissions/:purpose', authRequired, safe('ai')(async (req, res) => {
+  const purpose = req.params.purpose;
+  if (!['advice', 'search', 'index', 'plan'].includes(purpose)) return res.sendStatus(404);
+  await require('../services/aiAccess').revokePermission(req.user.id, purpose);
+  res.sendStatus(204);
+}));
 
 module.exports = router;

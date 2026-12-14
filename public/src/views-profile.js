@@ -19,7 +19,7 @@ export function renderProfileView() {
     '<button class="add-btn" id="addStrengthBtn">+ Добавить качество</button>' +
     '<h3 class="section-label">Профессиональные навыки</h3><div id="skillsList"></div>' +
     '<button class="add-btn" id="addSkillBtn">+ Добавить навык</button>' +
-    '<h3 class="section-label">Уникальный опыт</h3><div class="form-group"><textarea id="uniqueExperience" rows="3" placeholder="Расскажите о вашем уникальном профессиональном опыте..."></textarea></div>' +
+    '<h3 class="section-label"><label for="uniqueExperience">Личный опыт директора</label></h3><div class="form-group"><p class="form-hint">Описание опыта помогает коллегам найти вас в каталоге. Не указывайте ФИО, адреса и контакты.</p><textarea id="uniqueExperience" rows="3" placeholder="Что вы сделали лично и какого результата добились?"></textarea></div>' +
     '<h3 class="section-label">Личные интересы</h3><div class="form-group"><textarea id="personalInterests" rows="3" placeholder="Ваши хобби, увлечения и интересы..."></textarea></div>' +
     '<div class="checkbox-label"><input type="checkbox" id="mentorCheckbox"><label for="mentorCheckbox">Готов стать наставником будущих лидеров в сфере образования</label></div>' +
     '<div class="checkbox-label"><input type="checkbox" id="consentCheckbox"><label for="consentCheckbox">Согласен на обработку персональных данных</label></div>' +

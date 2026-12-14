@@ -11,7 +11,7 @@ export function renderSchoolView() {
     '<div class="form-group"><label class="form-label">Количество педагогов</label><input type="number" id="teacherCount" placeholder="30"></div>' +
     '<div class="form-group"><label class="form-label">Тип школы</label><select id="schoolType"><option>Средняя общеобразовательная</option><option>Гимназия</option><option>Лицей</option></select></div>' +
     '<div class="form-group"><label class="form-label">Количество зданий</label><input type="number" id="buildingCount" placeholder="1"></div>' +
-    '<div class="form-group"><label class="form-label">Могу быть полезен:</label><textarea id="usefulExperience" rows="3"></textarea></div>' +
+    '<div class="form-group"><label class="form-label" for="usefulExperience">Опыт школы</label><p class="form-hint">Описание опыта помогает коллегам найти вас в каталоге. Не указывайте ФИО, адреса и контакты.</p><textarea id="usefulExperience" placeholder="Какую практику внедрила команда школы и чем вы можете поделиться?" rows="3"></textarea></div>' +
     '<div class="form-group"><label class="form-label">Хочу узнать:</label><textarea id="wantToKnow" rows="3"></textarea></div>' +
     '<button class="save-btn" id="doSaveSchool">Сохранить информацию</button></div>';
 }

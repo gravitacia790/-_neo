@@ -1,7 +1,8 @@
 const { db } = require('../db');
-const { addActivity } = require('../rating');
+const { orderedEventIds, hasEventStarted } = require('./eventOrder');
+const { cancelParticipation, awardOnce, recordActivity } = require('../rating');
 const { broadcastAndInsert, notifyUser, insertNotification } = require('../ws');
-const { sendPushToMany, sendPushToUser } = require('../push');
+const { sendPushToMany } = require('../push');
 
 async function getSchoolName(userId) {
   const row = await db.prepare('SELECT name FROM schools WHERE user_id = ?').get(userId);
@@ -29,11 +30,15 @@ async function listEvents(viewer, page, limit, eventId) {
   const offset = (page - 1) * limit;
   const filter = "deleted_at IS NULL AND status = 'published'" + (eventId ? ' AND id = ?' : '');
   const params = eventId ? [eventId] : [];
-  const totalRow = await db.prepare('SELECT COUNT(*) AS c FROM events WHERE ' + filter).get(...params);
-  const total = Number(totalRow.c);
-  const events = await db
-    .prepare('SELECT * FROM events WHERE ' + filter + ' ORDER BY created_at DESC LIMIT ? OFFSET ?')
-    .all(...params, limit, offset);
+  // Legacy dates are free text. Only load full cards and registrations for the requested page.
+  const dates = await db.prepare('SELECT id, date FROM events WHERE ' + filter).all(...params);
+  const total = dates.length;
+  const ids = orderedEventIds(dates).slice(offset, offset + limit);
+  const rows = ids.length ? await db.prepare(
+    "SELECT * FROM events WHERE deleted_at IS NULL AND status = 'published' AND id IN (" + ids.map(() => '?').join(',') + ')'
+  ).all(...ids) : [];
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const events = ids.map(id => byId.get(id)).filter(Boolean);
   if (!events.length) return { events: [], pagination: { page, limit, total, totalPages: Math.ceil(total / limit) } };
 
   const eventIds = events.map((e) => e.id);
@@ -86,6 +91,7 @@ async function listEvents(viewer, page, limit, eventId) {
         id: e.id,
         title: e.title,
         date: e.date,
+        publishedAt: e.created_at,
         description: e.description,
         max: e.max_participants,
         creator: c ? c.name : 'Неизвестно',
@@ -95,6 +101,7 @@ async function listEvents(viewer, page, limit, eventId) {
         status: e.status || 'published',
         materials: materialsByEvent[String(e.id)] || [],
         registrations: (regsByEvent[e.id] || []).map((r) => serializeRegistration(r, viewer, e)),
+        alreadyRegistered: !!viewer && (regsByEvent[e.id] || []).some(r => String(r.registered_by) === String(viewer.id)),
       };
     }),
     pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
@@ -102,24 +109,21 @@ async function listEvents(viewer, page, limit, eventId) {
 }
 
 async function createEvent(user, data) {
-  const info = await db
-    .prepare(
-      'INSERT INTO events (title, date, description, max_participants, creator_id) VALUES (?, ?, ?, ?, ?) RETURNING id'
-    )
-    .run(data.title, data.date, data.description, data.max, user.id);
-  await addActivity(user.id, 'create_event', `Создал мероприятие "${data.title}"`, 10);
-  if (data.isSpeaker) await addActivity(user.id, 'speaker', `Выступил спикером на "${data.title}"`, 15);
-  const row = await db.prepare('SELECT * FROM events WHERE id = ?').get(info.lastInsertRowid);
-  await broadcastAndInsert('event_created', 'Новое мероприятие', `Создано мероприятие "${data.title}"`, null, row.id);
-  const recipients = await db
-    .prepare("SELECT id FROM users WHERE role = 'admin' OR approval_status = 'approved'")
-    .all();
+  const row = await db.transaction(async trx => {
+    const created = await trx.prepare(
+      'INSERT INTO events (title, date, description, max_participants, creator_id, speaker_requested) VALUES (?, ?, ?, ?, ?, ?) RETURNING *'
+    ).get(data.title, data.date, data.description, data.max, user.id, !!data.isSpeaker);
+    await recordActivity(trx, user.id, 'create_event', `Создал мероприятие "${data.title}"`, 10);
+    return created;
+  })();
+  const author = user.name.trim().replace(/\s+/g, ' ');
+  const recipients = await broadcastAndInsert('event_created', 'Новое мероприятие', `Организатор — ${author}. «${data.title}»`, null, row.id);
   await sendPushToMany(
-    recipients.map((r) => r.id),
+    recipients,
     {
       type: 'event_created',
-      title: 'Новое мероприятие',
-      body: `Создано мероприятие "${data.title}"`,
+      title: `Организатор — ${author}`,
+      body: `Новое мероприятие «${data.title}»`,
       url: `/#events/${row.id}/register`,
       tag: `event_created:${row.id}`,
     }
@@ -129,6 +133,7 @@ async function createEvent(user, data) {
       id: row.id,
       title: row.title,
       date: row.date,
+      publishedAt: row.created_at,
       description: row.description,
       max: row.max_participants,
       creator: user.name,
@@ -140,51 +145,72 @@ async function createEvent(user, data) {
   };
 }
 
+async function confirmSpeaker(admin, eventId) {
+  return db.transaction(async trx => {
+    const event = await trx.prepare('SELECT * FROM events WHERE id = ? AND deleted_at IS NULL FOR UPDATE').get(eventId);
+    if (!event) return { status: 404, error: 'Мероприятие не найдено' };
+    if (admin.role !== 'admin' || String(admin.id) === String(event.creator_id)) {
+      return { status: 403, error: 'Выступление должен подтвердить другой администратор' };
+    }
+    if (!event.speaker_requested || event.status === 'draft' || !hasEventStarted(event.date)) {
+      return { status: 409, error: 'Проверьте дату мероприятия и заявку на выступление' };
+    }
+    if (event.speaker_confirmed_at) return { status: 409, error: 'Выступление уже подтверждено' };
+    await awardOnce(trx, event.creator_id, 'speaker:' + event.id, 'speaker', `Подтверждено выступление на «${event.title}»`, 15);
+    await trx.prepare('UPDATE events SET speaker_confirmed_at = NOW() WHERE id = ?').run(event.id);
+    return { ok: true };
+  })();
+}
+
 async function registerForEvent(user, eventId, data) {
   const result = await db.transaction(async (trx) => {
     const ev = await trx
       .prepare("SELECT * FROM events WHERE id = ? AND deleted_at IS NULL AND status = 'published' FOR UPDATE")
       .get(eventId);
     if (!ev) return { error: 'Мероприятие не найдено', status: 404 };
-    const dupRow = await trx
-      .prepare(
-        'SELECT COUNT(*) AS c FROM event_registrations WHERE event_id = ? AND employee_name = ? AND registered_by = ?'
-      )
-      .get(ev.id, data.employeeName, user.id);
-    const dup = Number(dupRow.c);
-    if (dup > 0) return { error: 'Вы уже зарегистрировали этого сотрудника', status: 409 };
+    const duplicate = await trx.prepare('SELECT id FROM event_registrations WHERE event_id = ? AND registered_by = ?')
+      .get(ev.id, user.id);
+    if (duplicate) return { error: 'Вы уже записаны на это мероприятие', status: 409 };
     const countRow = await trx
       .prepare('SELECT COUNT(*) AS c FROM event_registrations WHERE event_id = ?')
       .get(ev.id);
     const count = Number(countRow.c);
     if (count >= ev.max_participants) return { error: 'Максимум участников', status: 409 };
-    await trx
+    const registration = await trx
       .prepare(
-        'INSERT INTO event_registrations (event_id, employee_name, position, school_name, phone, city, registered_by) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO event_registrations (event_id, employee_name, position, school_name, phone, city, registered_by) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id'
       )
       .run(ev.id, data.employeeName, data.position, data.schoolName, data.phone || '', data.city || '', user.id);
-    return { ev };
+    await awardOnce(trx, user.id, 'event-registration:' + registration.lastInsertRowid, 'participation',
+      `Запись на «${ev.title}»`, 2);
+    return { ev, registrationId: registration.lastInsertRowid };
   })();
   if (result.error) return result;
 
-  await addActivity(user.id, 'participation', `Зарегистрировал ${data.employeeName} на "${result.ev.title}"`, 2);
-  await insertNotification(
-    result.ev.creator_id,
-    'event_registered',
-    'Новый участник',
-    `${data.employeeName} зарегистрирован на "${result.ev.title}"`,
-    result.ev.id
-  );
-  if (result.ev.creator_id !== user.id) {
-    notifyUser(result.ev.creator_id, 'event_registered', { eventId: result.ev.id, employeeName: data.employeeName, registeredBy: user.name });
-    await sendPushToUser(result.ev.creator_id, {
-      type: 'event_registered',
-      title: 'Новый участник',
-      body: `${data.employeeName} зарегистрирован на "${result.ev.title}"`,
-      url: `/#events/${result.ev.id}`,
-      tag: `event_registered:${result.ev.id}`,
-    });
+  const organizer = await db.prepare(
+    "SELECT id FROM users WHERE id = ? AND (role = 'admin' OR approval_status = 'approved')"
+  ).get(result.ev.creator_id);
+  const participant = data.employeeName.trim().replace(/\s+/g, ' ');
+  const message = `${participant} · «${result.ev.title}»`;
+  if (organizer) {
+    await insertNotification(organizer.id, 'event_registered', 'Новый участник', message, result.ev.id);
+    if (Number(organizer.id) !== Number(user.id)) {
+      notifyUser(organizer.id, 'event_registered', {
+        title: 'Новый участник', message, eventId: result.ev.id, employeeName: participant, registeredBy: user.name,
+      });
+    }
   }
+  // The bell is for the organizer. The push goes to other approved directors.
+  const audience = await db.prepare(
+    "SELECT id FROM users WHERE role = 'director' AND approval_status = 'approved' AND id != ?"
+  ).all(user.id);
+  await sendPushToMany(audience.map(row => row.id), {
+    type: 'event_registered',
+    title: `Новый участник — ${participant}`,
+    body: `«${result.ev.title}»`,
+    url: `/#events/${result.ev.id}`,
+    tag: `event_registered:${result.ev.id}:${result.registrationId}`,
+  });
   return { ok: true };
 }
 
@@ -205,6 +231,7 @@ async function updateEvent(user, eventId, data) {
       id: row.id,
       title: row.title,
       date: row.date,
+      publishedAt: row.created_at,
       description: row.description,
       max: row.max_participants,
       status: row.status || 'published',
@@ -226,9 +253,13 @@ async function cancelEventRegistration(user, eventId, registrationId) {
   if (!row) return { error: 'Регистрация не найдена', status: 404 };
   const canCancel = user.role === 'admin' || row.creator_id === user.id || row.registered_by === user.id;
   if (!canCancel) return { error: 'Недостаточно прав для отмены регистрации', status: 403 };
-  await db.prepare('DELETE FROM event_registrations WHERE id = ?').run(row.id);
-  await addActivity(user.id, 'cancel_participation', `Отменил регистрацию ${row.employee_name} на "${row.title}"`, 0);
-  return { ok: true };
+  return db.transaction(async trx => {
+    const removed = await trx.prepare('DELETE FROM event_registrations WHERE id = ? AND event_id = ? RETURNING id')
+      .get(row.id, eventId);
+    if (!removed) return { error: 'Регистрация не найдена', status: 404 };
+    await cancelParticipation(trx, row.registered_by, 'event-registration:' + row.id, `Отмена записи на «${row.title}»`);
+    return { ok: true };
+  })();
 }
 
 async function deleteEvent(user, eventId) {
@@ -236,14 +267,9 @@ async function deleteEvent(user, eventId) {
   if (!ev) return { error: 'Не найдено', status: 404 };
   if (ev.creator_id !== user.id && user.role !== 'admin') return { error: 'Удалять можно только свои мероприятия', status: 403 };
   await db.prepare('UPDATE events SET deleted_at = NOW() WHERE id = ?').run(ev.id);
-  await broadcastAndInsert('event_deleted', 'Мероприятие удалено', `Мероприятие "${ev.title}" удалено`, ev.creator_id, ev.id);
-  const recipients = await db
-    .prepare(
-      "SELECT id FROM users WHERE id != ? AND (role = 'admin' OR approval_status = 'approved')"
-    )
-    .all(ev.creator_id);
+  const recipients = await broadcastAndInsert('event_deleted', 'Мероприятие удалено', `Мероприятие "${ev.title}" удалено`, ev.creator_id, ev.id);
   await sendPushToMany(
-    recipients.map((r) => r.id),
+    recipients,
     {
       type: 'event_deleted',
       title: 'Мероприятие удалено',
@@ -260,4 +286,4 @@ async function getEventById(viewer, eventId) {
   return result.events.length ? { event: result.events[0] } : { error: 'Мероприятие недоступно: оно удалено или больше не опубликовано', status: 404 };
 }
 
-module.exports = { cancelEventRegistration, createEvent, deleteEvent, getEventById, listEvents, registerForEvent, updateEvent };
+module.exports = { cancelEventRegistration, confirmSpeaker, createEvent, deleteEvent, getEventById, listEvents, registerForEvent, updateEvent };
