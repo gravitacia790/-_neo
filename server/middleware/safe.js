@@ -26,8 +26,8 @@ function safe(prefix) {
     } catch (err) {
       logger.error('route.unhandled_error', {
         label, method: req.method,
-        path: req.path.replace(/(\/join\/|\/invitations\/)[^/?]+/g, '$1[invitation]'),
-        message: err.message,
+        path: logger.requestPath(req),
+        status: Number(err.status) || 500,
       });
       if (!res.headersSent) {
         const status = Number(err.status);

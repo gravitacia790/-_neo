@@ -69,7 +69,7 @@ function createApp(options) {
         level: 'info',
         event: 'http.request',
         method: tokens.method(req, res),
-        path: tokens.url(req, res).replace(/(\/join\/|\/api\/auth\/invitations\/)[^/?]+/g, '$1[invitation]'),
+        path: logger.requestPath(req),
         status: Number(tokens.status(req, res)),
         duration_ms: Number(tokens['response-time'](req, res)),
       });
@@ -179,7 +179,7 @@ function createApp(options) {
   });
 
   app.use((err, req, res, _next) => {
-    logger.error('http.unhandled_error', { method: req.method, path: req.path, message: err.message });
+    logger.error('http.unhandled_error', { method: req.method, path: logger.requestPath(req), status: err.status || 500 });
     res.status(err.status || 500).json({ error: 'Внутренняя ошибка сервера' });
   });
   return app;

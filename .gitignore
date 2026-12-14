@@ -20,6 +20,12 @@ public/js/app.bundle.js.map
 # Сгенерированные артефакты
 docs/*
 !docs/RUNBOOK.md
+!docs/P1_INVENTORY.md
+!docs/P1_FLOWS.md
+!docs/P1_RISKS.md
+!docs/P1_PLAN.md
+!docs/P2_AI_PRIVACY.md
+!docs/gravity-plan.html
 !docs/GO_LIVE_1500.md
 !docs/PROJECT_CONTEXT.md
 !docs/ТЕХНИЧЕСКОЕ_ЗАДАНИЕ.md

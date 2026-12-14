@@ -81,7 +81,7 @@ router.post(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
       ).get(cat, item.id, employeeName, position, schoolName, phone || '', city || '', req.user.id);
       await awardOnce(trx, req.user.id, 'extra-registration:' + row.id, 'participation', `Запись на «${item.title}»`, 2);
-      return true;
+      return row.id;
     })();
     if (!inserted) return res.status(409).json({ error: 'Вы уже записаны на эту программу' });
     const typeMap = {
@@ -97,20 +97,15 @@ router.post(
     const eventType = typeMap[cat] || 'extras_registered';
     const notifTitle = titleMap[cat] || 'Новая регистрация';
     const notifMessage = `${employeeName} зарегистрирован(а) на "${item.title}"`;
-    await broadcastAndInsert(eventType, notifTitle, notifMessage, req.user.id);
-    const recipients = await db
-      .prepare(
-        "SELECT id FROM users WHERE id != ? AND (role = 'admin' OR approval_status = 'approved')"
-      )
-      .all(req.user.id);
+    const recipients = await broadcastAndInsert(eventType, notifTitle, notifMessage, req.user.id);
     await sendPushToMany(
-      recipients.map((r) => r.id),
+      recipients,
       {
         type: eventType,
-        title: notifTitle,
-        body: notifMessage,
+        title: `Новый участник — ${employeeName.trim().replace(/\s+/g, ' ')}`,
+        body: `${notifTitle} · «${item.title}»`,
         url: '/',
-        tag: `${eventType}:${cat}:${item.id}`,
+        tag: `${eventType}:${cat}:${item.id}:${inserted}`,
       }
     );
     res.json({ ok: true });

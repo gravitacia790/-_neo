@@ -1,4 +1,16 @@
+const { redact } = require('./aiPrivacy');
+
+function assertExternalAiEnabled() {
+  if (process.env.EXTERNAL_AI_ENABLED !== 'true') {
+    throw Object.assign(new Error('Внешний ИИ отключён. Поиск по словам доступен в каталоге.'), {
+      status: 403, code: 'EXTERNAL_AI_DISABLED',
+    });
+  }
+}
+
 function getAiClient(feature) {
+  if (!feature && process.env.EXTERNAL_AI_ENABLED !== 'true') return null;
+  assertExternalAiEnabled();
   const keyName = 'YANDEX_API_KEY';
   const apiKey = (process.env[keyName] || '').trim();
   const folder = (process.env.YANDEX_FOLDER_ID || '').trim();
@@ -24,9 +36,17 @@ function getAiClient(feature) {
     profileEmbeddingModel: `emb://${folder}/text-embeddings-v2-doc/latest`,
     queryEmbeddingModel: `emb://${folder}/text-embeddings-v2-query/latest`,
     request(path, payload, timeoutMs) {
-      const body = path === 'responses' ? { ...payload, store: false } : payload;
+      assertExternalAiEnabled();
+      // Allow only the two expected text payloads. Check the final input before fetch.
+      if (path !== 'responses' && path !== 'embeddings') throw new Error('Unsupported AI request');
+      const body = { model: payload.model, input: redact(payload.input) };
+      if (path === 'responses') {
+        body.store = false;
+        if (payload.max_output_tokens !== undefined) body.max_output_tokens = payload.max_output_tokens;
+      } else body.encoding_format = 'float';
       return fetch(baseUrl + path, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
@@ -45,4 +65,4 @@ function getOutputText(data) {
     .trim();
 }
 
-module.exports = { getAiClient, getOutputText };
+module.exports = { assertExternalAiEnabled, getAiClient, getOutputText };

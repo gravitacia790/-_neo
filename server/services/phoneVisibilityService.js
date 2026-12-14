@@ -75,7 +75,7 @@ async function respondToPhoneVisibilityRequest(viewer, requestId, decision) {
   const request = await db
     .prepare(
       `SELECT r.id, r.requester_id, r.target_id, r.status,
-              requester.name AS requester_name,
+              requester.name AS requester_name, requester.approval_status AS requester_status,
               target.name AS target_name, target.phone
        FROM phone_visibility_requests r
        JOIN users requester ON requester.id = r.requester_id
@@ -97,6 +97,7 @@ async function respondToPhoneVisibilityRequest(viewer, requestId, decision) {
     )
     .run(decision, id, viewer.id);
 
+  if (request.requester_status !== 'approved') return { ok: true, status: decision, requestId: request.id };
   const approved = decision === 'approved';
   const title = approved ? 'Номер телефона доступен' : 'Запрос на номер отклонён';
   const message = approved

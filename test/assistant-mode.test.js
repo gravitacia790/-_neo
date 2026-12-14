@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 const require = createRequire(import.meta.url);
 process.env.NODE_ENV = 'test';
 process.env.YANDEX_FOLDER_ID = 'fixture-folder';
+process.env.EXTERNAL_AI_ENABLED = 'true';
 process.env.YANDEX_API_KEY = 'fixture';
 const { db, pool } = require('../server/db');
 const { migrateUp } = require('../server/migrate');
@@ -35,6 +36,21 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => { vi.unstubAllGlobals(); await pool.end(); });
+
+it('does not send a search when all indexed experience is private or unrecognised', async () => {
+  const { searchDirectors } = require('../server/services/aiSearchService');
+  const original = await db.prepare('SELECT source_text FROM director_ai_profiles WHERE user_id = 2').get();
+  calls = [];
+  try {
+    for (const source of ['Неизвестное поле: PRIVATE', 'Личный опыт: случай с семиклассницей']) {
+      await db.prepare('UPDATE director_ai_profiles SET source_text = ? WHERE user_id = 2').run(source);
+      await expect(searchDirectors(viewer, 'Кто внедрил медиацию?')).rejects.toMatchObject({ status: 409 });
+      expect(calls).toHaveLength(0);
+    }
+  } finally {
+    await db.prepare('UPDATE director_ai_profiles SET source_text = ? WHERE user_id = 2').run(original.source_text);
+  }
+});
 
 it('does not restore a conversation cleared in another tab during a reply', async () => {
   const { createConversation, clearConversations } = require('../server/services/aiAssistantService');
@@ -190,13 +206,13 @@ it('keeps identity fields local in embeddings, previous indexes, advice and deve
   try {
     await reindexDirectorAi(id);
     await db.prepare('UPDATE director_ai_profiles SET source_text = ? WHERE user_id = ?')
-      .run('Директор: PRIVATE_PERSON\nШкола: PRIVATE_SCHOOL\nГород: PRIVATE_ADDRESS\nЛичный опыт: Медиация',id);
+      .run('Директор: PRIVATE_PERSON\nШкола: PRIVATE_SCHOOL\nГород: PRIVATE_ADDRESS\nПрежняя должность: PRIVATE_UNEXPECTED\nPRIVATE_CONTINUATION\nЛичный опыт: Медиация с Мироновой в лицее № 781',id);
     await searchDirectors(viewer,'Кто внедрял медиацию?');
     await sendMessage(person,null,'Как начать работу с командой?');
     await generatePlan(person,'Развитие наставничества');
     expect(requests).toHaveLength(6);
     for(const {body,headers} of requests){
-      expect(body.input).not.toContain('PRIVATE_');
+      expect(body.input).not.toMatch(/PRIVATE_|Миронов|781/u);
       expect(headers['x-data-logging-enabled']).toBe('false');
       if(body.model.startsWith('gpt://')) expect(body.store).toBe(false);
     }

@@ -7,6 +7,7 @@ process.env.PORT = '0';
 process.env.JWT_SECRET = 'test-jwt-secret-at-least-32-characters-long';
 process.env.NODE_ENV = 'test';
 process.env.AI_PROVIDER = 'yandex';
+process.env.EXTERNAL_AI_ENABLED = 'true';
 process.env.YANDEX_API_KEY = '';
 process.env.YANDEX_FOLDER_ID = 'fixture-folder';
 process.env.ADMIN_EMAIL = 'admin@test.ru';
@@ -972,6 +973,8 @@ describe('Registration contact privacy', () => {
     const outsiderEvent = outsiderList.body.events.find((e) => e.id === eventId);
     expect(outsiderEvent).toBeTruthy();
     expect(outsiderEvent.creator).toBeTruthy();
+    expect(outsiderEvent.creator).toBe(create.body.event.creator);
+    expect(outsiderEvent.registrations.map((r) => r.employeeName)).toContain('Private Contact Employee');
     expect(outsiderEvent.creatorEmail).toBe('');
     const outsiderRegistration = outsiderEvent.registrations.find((r) => r.employeeName === 'Private Contact Employee');
     expect(outsiderRegistration.phone).toBe('');
@@ -1025,6 +1028,39 @@ describe('Registration contact privacy', () => {
 });
 
 describe('AI search', () => {
+  it('keeps local search and history available with external AI disabled', async () => {
+    vi.stubEnv('EXTERNAL_AI_ENABLED', 'false');
+    vi.stubEnv('YANDEX_API_KEY', 'fixture');
+    const calls = vi.fn();
+    vi.stubGlobal('fetch', calls);
+    const auth = 'Bearer ' + token;
+    const query = 'Наставничество педагогов';
+    const list = () => apiGet('/api/ai/conversations').set('Authorization', auth);
+    try {
+      const before = await list();
+      expect(before.status).toBe(200);
+      for (const [path, body, admin] of [
+        ['/api/ai/chat', { content: query }],
+        ['/api/ai/chat', { content: query, mode: 'search' }],
+        ['/api/ai/search', { query }],
+        ['/api/development/ai-plan', { request: query }],
+        ['/api/ai/reindex-all', {}, true],
+      ]) {
+        const result = await apiPost(path).set('Authorization', admin ? 'Bearer ' + adminToken : auth).send(body);
+        expect(result.status).toBe(403);
+        expect(result.body.error).toContain('Внешний ИИ отключён');
+      }
+      const background = await apiPost('/api/ai/reindex/me').set('Authorization', auth).send({});
+      expect(background.body.skipped).toBe(true);
+      expect((await list()).body).toEqual(before.body);
+      expect((await apiGet('/api/directors?q=test').set('Authorization', auth)).status).toBe(200);
+      expect(calls).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('POST /api/ai/search reports missing Yandex AI key without pretending to search', async () => {
     const previousKey = process.env.YANDEX_API_KEY;
     delete process.env.YANDEX_API_KEY;
@@ -1744,7 +1780,74 @@ describe('MAX integration', () => {
   });
 });
 
+describe('HTTP privacy', () => {
+  it('keeps technical status without exposing mail, messenger, AI or exception details', () => {
+    const log = createRequire(import.meta.url)('../server/logger');
+    const output = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      log.warn('test.delivery', {
+        status: 503, code: 'EPIPE', inputTokens: 21, subject: 'PRIVATE', to: 'PRIVATE@example.test',
+        maxUserId: 123456, model: 'gpt://PRIVATE', message: 'PRIVATE', detail: 'PRIVATE', stack: 'PRIVATE',
+        nested: { password: 'PRIVATE' },
+      });
+      expect(JSON.parse(output.mock.calls[0][0])).toEqual({
+        ts: expect.any(String), level: 'warn', event: 'test.delivery', status: 503, code: 'EPIPE', inputTokens: 21,
+      });
+    } finally { output.mockRestore(); }
+  });
+  it('logs route templates without search terms, upload names or raw invitations', async () => {
+    const lines = [];
+    const output = vi.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      if (String(chunk).includes('http.request')) lines.push(JSON.parse(String(chunk)));
+      return true;
+    });
+    try {
+      await apiGet('/api/directors?q=PRIVATE_MARKER').set('Authorization', 'Bearer ' + token);
+      await apiGet('/join/PRIVATE_MARKER');
+      await apiGet('/uploads/PRIVATE_MARKER.jpg');
+    } finally {
+      output.mockRestore();
+    }
+    expect(lines.map(item => item.path)).toEqual(['/api/directors/', '/join/:token', '[static or unmatched]']);
+    expect(JSON.stringify(lines)).not.toContain('PRIVATE_MARKER');
+  });
+});
+
 describe('WebSocket', () => {
+  it('does not deliver event details to an open session after its approval is revoked', async () => {
+    const user = await db.prepare(
+      "INSERT INTO users (email,name,password_hash,role,approval_status) VALUES ('ws-audience@example.test','Контроль','-','director','approved') RETURNING id,email,role"
+    ).get();
+    const socket = new WebSocket('ws://127.0.0.1:' + wsPort + '/ws', {
+      headers: { Cookie: 'token=' + encodeURIComponent(signToken(user)) },
+    });
+    const received = [];
+    const nextMessage = () => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout after ' + JSON.stringify(received))), 3000);
+      socket.once('message', raw => {
+        clearTimeout(timer);
+        const data = JSON.parse(raw.toString());
+        received.push(data.type);
+        resolve(data.type);
+      });
+    });
+    try {
+      const ws = await import('../server/ws.js');
+      expect(await nextMessage()).toBe('connected');
+      const allowed = nextMessage();
+      await ws.broadcastAndInsert('event_created', 'Публикация', 'Пробное событие');
+      expect(await allowed).toBe('event_created');
+      await db.prepare("UPDATE users SET approval_status = 'pending' WHERE id = ?").run(user.id);
+      const marker = nextMessage();
+      await ws.broadcastAndInsert('gl_registered', 'Запись', 'Тестовый сотрудник');
+      ws.notifyUser(user.id, 'test_marker', {});
+      expect(await marker).toBe('test_marker');
+      expect(received).not.toContain('gl_registered');
+    } finally {
+      socket.terminate();
+      await db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
+    }
+  });
   it('закрывает соединение без токена', async () => {
     await new Promise((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${wsPort}/ws`);

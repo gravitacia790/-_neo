@@ -1,0 +1,97 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Гравитация · Карта работ</title><style>
+:root{--viz-series-1:#3564bb;--viz-series-2:#107553;--viz-series-3:#bb5a13;--muted-foreground:#748093}
+body{max-width:1140px;margin:auto;padding:clamp(14px,3vw,40px);font:16px/1.45 system-ui;color:#182940;background:#f5f8fc}
+h2,h3{margin:0}h3{font-size:1rem}h2{letter-spacing:-.04em}.text-small{font-size:14px}.text-muted{color:#465972}
+.card{padding:18px;background:#143453;color:white;border-radius:15px}.viz-row{display:flex;gap:6px;flex-wrap:wrap}
+.btn{background:white;border:1px solid #ccd7e6;color:inherit;padding:8px 11px;border-radius:10px;font:500 14px/1.4 system-ui;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.btn:hover,.btn[aria-pressed=true]{border-color:#266a9c;background:#deedff}.unit{border-top:1px solid #dde4ec;padding-top:10px}.unit>span{font-weight:600}
+hr{margin:0;border:0;border-top:1px solid #ccd7e6}
+</style><div id="gravityFlow">
+<style>
+#gravityFlow{--u:var(--font-size-base,14px);display:grid;gap:var(--u);container-type:inline-size}
+#gravityFlow .branch{display:grid;grid-template-columns:minmax(0,1fr) 6% minmax(0,1.2fr) 6% minmax(0,1fr);align-items:center}
+#gravityFlow .stack{display:grid;gap:calc(var(--u)*.5);min-width:0}
+#gravityFlow .stem{width:100%;display:block;pointer-events:none;color:var(--muted-foreground)}
+#gravityFlow .dot{display:inline-block;width:.66em;height:.66em;border-radius:50%;background:var(--ink);flex:none}
+#gravityFlow .s0{--ink:var(--viz-series-2)}
+#gravityFlow .s1{--ink:var(--viz-series-3)}
+#gravityFlow .s2{--ink:var(--viz-series-1)}
+#gravityFlow .s3{--ink:var(--muted-foreground)}
+#gravityFlow .pool{display:grid;gap:calc(var(--u)*.6)}
+#gravityFlow .caption{display:flex;gap:calc(var(--u)*.5);align-items:center;flex-wrap:wrap}
+#gravityFlow .caption>span{display:inline-flex;align-items:center;gap:calc(var(--u)*.4)}
+#gravityFlow .unit{display:grid;grid-template-columns:27% minmax(0,1fr);align-items:baseline;gap:calc(var(--u)*.5)}
+@container(max-width:610px){#gravityFlow .branch,#gravityFlow .unit{grid-template-columns:minmax(0,1fr)}#gravityFlow .stem{margin:auto}}
+</style>
+<div class="stack"><h2>Гравитация · карта работ</h2><div class="text-small text-muted">14 декабря 2026 · Проверки и изменения локальные. Выпуск на VPS отмечен отдельно.</div></div>
+<div class="caption text-small" id="keyG"></div>
+<div class="branch">
+<div class="stack"><h3>Что нужно</h3><div id="beforeG" class="stack"></div></div>
+<svg class="stem" aria-hidden="true"></svg>
+<div class="stack" aria-live="polite"><div id="statusG" class="caption text-small"></div><div class="card"><div class="stack"><h3 id="focusG"></h3><div id="checkG"></div></div></div></div>
+<svg class="stem" aria-hidden="true"></svg>
+<div class="stack"><h3>Что зависит</h3><div id="afterG" class="stack"></div></div>
+</div>
+<hr>
+<div class="stack"><h3>Параллельные направления</h3><div id="poolG" class="pool"></div></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('gravityFlow'),el=id=>root.querySelector('#'+id+'G')
+const tasks=[{"g":0,"id":"P","n":"Пилот на VPS","s":"+","b":[],"t":"Закрытый пилот запущен. На 13 декабря одобрено 48 аккаунтов."},{"g":0,"id":"T","n":"Аудит и тесты","s":"+","b":["P"],"t":"Первый срез собран. В Chromium пройден 21 сценарий, открытые задачи вынесены в реестр."},{"g":0,"id":"K","n":"Резервные копии","s":"+","b":["P"],"t":"Есть ежедневная копия на VPS и одна проверенная на чтение копия на ПК. Восстановление пилота ещё впереди."},{"g":0,"id":"U","n":"Макет «Вселенной»","s":"+","b":[],"t":"Локальная карта с 32 вымышленными профилями готова к пробе."},{"g":1,"id":"A1","n":"Запись на программы","s":"+","b":["T"],"t":"Готово локально. Публикация отдельно. Роман уточняет действующие программы. Закрыть просроченные, исключить дубли записи и баллов, сохранить старые заявки."},{"g":1,"id":"A2","n":"Поиск по словам","s":"+","b":["T"],"t":"Готово локально. Публикация отдельно. Проверить порядок слов и исключение лишних совпадений."},{"g":1,"id":"A7","n":"Подбор Яндекса","s":"+","b":["T"],"t":"Готово локально. Публикация отдельно. Проверить формат ответа, пустую выдачу и отказ модели на вымышленных профилях."},{"g":1,"id":"A3","n":"Ближайшие события","s":"+","b":["T"],"t":"Готово локально. Публикация отдельно. Ближайшее событие видно первым, доступны все 21 публикация."},{"g":1,"id":"C1","n":"Вход с клавиатуры","s":"+","b":["T"],"t":"Готово локально. Публикация отдельно. Проверить фокус, Enter, Escape и привязку ошибок к полям."},{"g":1,"id":"R","n":"Проверка выпуска","s":"","b":["A1","A2","A7","A3","C1","A4","B1","B7","P1.7","P1.4","P1.5","P1.6","P1.8"],"t":"Предложенный состав. Повторить тесты, проверить сценарии вручную и подготовить откат."},{"g":1,"id":"V","n":"Выпуск на VPS","s":"","b":["R","A6"],"t":"После решения Романа проверить свежую копию, опубликовать и подтвердить работу входа, поиска и записи."},{"g":2,"id":"B4","n":"Метрики пилота","s":"","b":["T"],"t":"Раздельно считать аккаунты, возвраты, контакты и применение совета."},{"g":2,"id":"M","n":"Встреча с директорами","s":"","b":["V","B4"],"t":"Подготовить сценарий можно сейчас. После выпуска показать поиск и проследить путь до контакта."},{"g":2,"id":"F","n":"Результат через 14 дней","s":"","b":["M"],"t":"Уточнить, что удалось применить в школе, что изменилось и где нужна помощь."},{"g":2,"id":"H","n":"Два цикла помощи","s":"","b":["F"],"t":"Повторить цикл, записать примеры результата, порядок и трудозатраты поддержки."},{"g":2,"id":"A4","n":"Правила рейтинга","s":"+","b":["T"],"t":"Готово локально. Публикация отдельно. Убрать повторные начисления и отделить намерение от выступления. До проверки исключить баллы из отчётов."},{"g":2,"id":"UX","n":"Проверка «Вселенной»","s":"","b":["U","B4"],"t":"На вымышленных данных сравнить поиск со списком по времени и успеху. Решить, стоит ли развивать идею."},{"g":3,"id":"A6","n":"Восстановление","s":"","b":["K"],"t":"Обеспечить независимый доступ. В изоляции восстановить разрешённую копию с файлами и замерить время."},{"g":3,"id":"B6","n":"Обработка данных","s":"*","b":["P2","P3"],"t":"Решение об обработке рабочих данных в ИИ. До подтверждения условий внешнюю передачу не включать."},{"g":3,"id":"G","n":"ГИС и площадка ЦОД","s":"*","b":["P"],"t":"По данным Романа место одобрено. Уточнить стадию регистрации в ГИС «Альфа», получить доступ и принять среду."},{"g":3,"id":"C3","n":"Репетиция в ЦОД","s":"","b":["A6","G"],"t":"Проверить нагрузку на стенде, сверить данные и файлы, отработать откат и контрольные проверки."},{"g":3,"id":"C2","n":"iPhone и Android","s":"","b":["T"],"t":"На отдельных аккаунтах проверить установку, уведомления, плохую сеть и повторить после изменений."},{"g":3,"id":"A5","n":"Календарь и лента","s":"","b":["A3"],"t":"После изменения порядка проверить даты, длинные события, пустой месяц и совпадение с админкой."},{"g":3,"id":"D","n":"Решение о переносе","s":"","b":["C3","B6","C2","A5","V","P5"],"t":"Пройти GO_LIVE_1500, согласовать окно и откат. После решения о переносе сверить данные и доступность."},{"g":4,"id":"B7","n":"Удаление чатов AI","s":"+","b":["T"],"t":"Готово локально. Публикация отдельно. Удаление одного и всех разговоров, включая 31-й. Проверить отмену и изоляцию аккаунтов."},{"g":4,"id":"B1","n":"Профиль и поиск","s":"+","b":["A2","A7"],"t":"Готово локально. Публикация отдельно. Обе темы опыта доступны в поиске. Ошибки индекса видны. Повтор вопроса не дублирует диалог."},{"g":4,"id":"B2","n":"Связь с коллегой","s":"","b":["T"],"t":"Показать действие и статус ожидания ответа, в том числе без MAX."},{"g":4,"id":"B3","n":"Эксперт и ГЛ","s":"","b":["T"],"t":"Обновить содержание, открыть полный кейс и проверить понятность разделов."},{"g":4,"id":"C4","n":"Сохранение формы","s":"","b":["T"],"t":"При сбое не терять текст. Проверить повторную отправку и открытие."},{"g":4,"id":"C5","n":"Подписи полей","s":"","b":["T"],"t":"Проверить четыре формы с экранным диктором."},{"g":4,"id":"B5","n":"Наставники и рассылка","s":"","b":["T"],"t":"Разбить список на страницы. Проверить фоновую отправку без повторов и задержки публикации."},{"g":4,"id":"Q","n":"Проверка улучшений","s":"","b":["B7","B1","B2","B3","C4","C5","B5"],"t":"Контрольная точка для всей группы. Отдельные функции можно проверять и выпускать независимо."},{"g":5,"id":"L","n":"Права на продукт","s":"","b":["P"],"t":"Роман с коллегой собирают историю вклада, договоры и поручения. С юристом уточнить права и условия лицензии."},{"g":5,"id":"I","n":"Спрос регионов","s":"","b":["P"],"t":"Узнать у потенциальных заказчиков задачу, порядок принятия решения, требования и бюджет."},{"g":5,"id":"W","n":"Вторая группа в области","s":"","b":["H","D"],"t":"Повторить сценарий с другой группой в принятой среде. Проверить самостоятельную работу куратора."},{"g":5,"id":"E","n":"Экономика внедрения","s":"","b":["I","H"],"t":"Сопоставить оценку спроса, расходы, сопровождение и время команды."},{"g":5,"id":"X","n":"Пилот в другом регионе","s":"","b":["L","W","E"],"t":"При наличии заказчика согласовать договор, местные требования, стоимость и критерии успеха."},{"g":5,"id":"Y","n":"Тиражирование","s":"","b":["X"],"t":"Решение после подтверждённого продления, проверки затрат и готовности сопровождать новые регионы."},{"g":6,"id":"P1.1","n":"Реестр полей","s":"+","b":["T"],"t":"35 таблиц и 248 полей после 26 миграций в изолированной базе. Автотест сверяет имена."},{"g":6,"id":"P1.2","n":"Карта движения","s":"+","b":["P1.1"],"t":"Описаны потоки в приложении, браузере и резервных копиях."},{"g":6,"id":"P1.3","n":"Внешние сервисы","s":"*","b":["P1.2"],"t":"Список по коду готов. Осталось подтвердить настройки, получателей и сроки у оператора."},{"g":6,"id":"P1.4","n":"Права и уведомления","s":"*","b":["P1.2"],"t":"Уведомления сохранены. В локальной версии получатели проверены, личное превью скрыто. Остались проверка устройств, Redis и остальные поля карточек."},{"g":6,"id":"P1.5","n":"Фотографии и ссылки","s":"*","b":["P1.2"],"t":"По решению Романа отложено. Уточнить настройки выдачи фотографий на площадке и условия доступа по ссылке."},{"g":6,"id":"P1.6","n":"Логи и копии","s":"*","b":["P1.2"],"t":"Локально сокращены HTTP-журнал и поля общих логов. Уточнить настройки прокси, сроки и удаление после восстановления."},{"g":6,"id":"P1.7","n":"Выключатель ИИ","s":"+","b":["P1.2"],"t":"Готов локально. Внешний ИИ выключен по умолчанию. VPS не менялся."},{"g":6,"id":"P1.8","n":"Решение оператора","s":"","b":[],"t":"Роман и КУРО определяют ответственного, цели, основания и допустимые каналы. Можно начать сейчас."},{"g":7,"id":"P2","n":"Фильтрация ИИ","s":"*","b":["P1.7"],"t":"Фильтр и старый индекс проверены локально. На 60 вымышленных примерах результат совпал с ожиданиями. Следующий шаг — предварительный просмотр отправки в интерфейсе."},{"g":7,"id":"P3","n":"Согласия и сроки","s":"","b":["P1.8","P1.3"],"t":"Управление выбором, отзывом и удалением, включая производные данные."},{"g":7,"id":"P4","n":"Защита инфраструктуры","s":"","b":["P1.4","P1.5","P1.6"],"t":"Проверить сеансы, 2FA, ключи, контроль доступа и процедуры восстановления."},{"g":7,"id":"P5","n":"Итоговая проверка","s":"","b":["P4","B6","A6"],"t":"Повторить тесты и согласовать результат с ответственным за безопасность до переноса."}]
+const groups=["Сделано","Первый выпуск","Работа с директорами","Подготовка к ЦОД","Улучшения","Второй регион","P1 · Персональные данные","P2–P5 · Защита и приёмка"]
+const byId=new Map(tasks.map(x=>[x.id,x])),names=['Выполнено в указанном объёме','В процессе','Можно начать','После других задач']
+const state=x=>x.s==='+'?0:x.s==='*'?1:x.b.every(id=>byId.get(id).s==='+')?2:3
+const dot=i=>'<i aria-hidden="true" class="dot s'+i+'"></i>'
+el('key').innerHTML=names.map((n,i)=>'<span>'+dot(i)+n+' · '+tasks.filter(x=>state(x)===i).length+'</span>').join('')
+function button(x){
+ const b=document.createElement('button');b.type='button';b.className='btn';b.dataset.id=x.id
+ b.innerHTML=dot(state(x))+' '+x.id+' · '+x.n;b.setAttribute('aria-label',x.id+' '+x.n+', '+names[state(x)])
+ b.onclick=()=>{show(x.id);window.openai?.setWidgetState?.({modelContent:{task:x.id,name:x.n},privateContent:{id:x.id}})?.catch(()=>{});if(root.querySelector('.branch').getBoundingClientRect().top<0)root.querySelector('.branch').scrollIntoView({block:'nearest'})}
+ return b
+}
+groups.forEach((name,i)=>{
+ let row=document.createElement('div');row.className='unit'
+ let label=document.createElement('span');label.textContent=name
+ let links=document.createElement('div');links.className='viz-row'
+ links.append(...tasks.filter(x=>x.g===i).map(button));row.append(label,links);el('pool').append(row)
+})
+const branch=root.querySelector('.branch')
+function draw(){
+ const narrow=root.clientWidth<=610
+ root.querySelectorAll('.stem').forEach((svg,i)=>{
+ const box=el(i?'after':'before'),items=Array.from(box.children)
+ const h=narrow?34:Math.max(42,branch.offsetHeight-2),w=svg.clientWidth
+ svg.style.height=h+'px'
+ const graph=svg.getBoundingClientRect(),mid=h/2
+ let line=''
+ if(narrow){const a=w/2;line='M'+a+' 4 v24 m-4 -5 l4 5 4 -5'}
+ else{
+ let ends=items.map(n=>{let b=n.getBoundingClientRect();return b.top+b.height/2-graph.top})
+ if(!ends.length)ends=[mid]
+ ends.forEach(y=>{
+ let start=i?mid:y,end=i?y:mid
+ line+=' M1 '+start+' C'+w*.52+' '+start+' '+w*.48+' '+end+' '+(w-3)+' '+end+' m-5 -4 l5 4 -5 4'
+ })
+ }
+ svg.innerHTML=items.length?'<path d="'+line+'" stroke="currentColor" stroke-width="1.4" fill="none"/>':''
+ })
+}
+function show(id){
+ const x=byId.get(id)||byId.get('P1.4')
+ el('focus').textContent=x.id+' · '+x.n;el('check').textContent=x.t
+ el('status').innerHTML=dot(state(x))+names[state(x)]
+ const a=x.b.map(k=>byId.get(k)),b=tasks.filter(y=>y.b.includes(x.id))
+ el('before').replaceChildren(...(a.length?a.map(button):['Можно независимо']))
+ el('after').replaceChildren(...(b.length?b.map(button):['Конец ветви']))
+ el('pool').querySelectorAll('button').forEach(n=>n.setAttribute('aria-pressed',String(n.dataset.id===x.id)))
+ requestAnimationFrame(draw)
+}
+const restore=s=>show(s?.privateContent?.id||s?.modelContent?.task)
+restore(window.openai?.widgetState)
+window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState)restore(e.detail.globals.widgetState)})
+new ResizeObserver(draw).observe(root)
+})()
+</script>
+
+</html>

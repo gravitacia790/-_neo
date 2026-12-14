@@ -44,3 +44,30 @@ it('opens a new app window when the website is closed', async () => {
   await pending;
   expect(worker.clients.openWindow).toHaveBeenCalledWith(worker.location.origin + '/#notifications');
 });
+
+it('replaces queued private previews before displaying a notification', async () => {
+  let pending;
+  handlers.push({
+    data: { json: () => ({ type: 'message_new', title: 'PRIVATE', body: 'PRIVATE', tag: 'PRIVATE', url: '/PRIVATE' }) },
+    waitUntil: (promise) => { pending = promise; },
+  });
+  await pending;
+  expect(worker.registration.showNotification).toHaveBeenCalledWith('Новое сообщение', expect.objectContaining({
+    body: 'Откройте «Гравитацию», чтобы прочитать сообщение.', tag: 'message_new', data: { url: '/', type: 'message_new' },
+  }));
+  expect(JSON.stringify(worker.registration.showNotification.mock.calls)).not.toContain('PRIVATE');
+});
+
+it.each([
+  ['event_created', 'Организатор — Анна Тестова', 'Новое мероприятие «Практикум»'],
+  ['event_registered', 'Новый участник — Иван Тестов', '«Практикум»'],
+  ['phone_visibility_request', 'Запрос на номер телефона', 'Коллега запрашивает телефон'],
+])('passes the display text to the system notification for %s', async (type, title, body) => {
+  let pending;
+  handlers.push({
+    data: { json: () => ({ type, title, body }) },
+    waitUntil: (promise) => { pending = promise; },
+  });
+  await pending;
+  expect(worker.registration.showNotification).toHaveBeenCalledWith(title, expect.objectContaining({ body }));
+});

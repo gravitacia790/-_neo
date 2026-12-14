@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const logger = require('../logger');
 const multer = require('multer');
 const { z } = require('zod');
 const authRequired = require('../middleware/authRequired');
@@ -150,7 +151,7 @@ router.post('/photo', authRequired, (req, res, _next) => {
       fs.renameSync(absPath, path.join(UPLOAD_DIR, safeFileName));
       res.json(await savePhoto(req.user.id, safeFileName, UPLOAD_DIR));
     })().catch((dbErr) => {
-      console.error('[profile] POST /photo:', dbErr.message);
+      logger.error('profile.photo_failed', { code: dbErr.code });
       if (!res.headersSent) res.status(500).json({ error: 'Внутренняя ошибка сервера' });
     });
   });

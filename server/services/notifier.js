@@ -44,13 +44,13 @@ function emailConfigured() {
 async function sendEmail(to, subject, text, html) {
   const t = getTransporter();
   if (!t) {
-    logger.warn('notifier.email_skipped_no_smtp', { to });
+    logger.warn('notifier.email_skipped_no_smtp');
     return { sent: false, reason: 'smtp_not_configured' };
   }
   const from = process.env.MAIL_FROM || process.env.SMTP_USER;
   const result = await t.sendMail({ from, to, subject, text, html });
   if (!result.accepted || !result.accepted.length) return { sent: false, reason: 'recipient_not_accepted' };
-  logger.info('notifier.email_sent', { to, subject });
+  logger.info('notifier.email_sent');
   return { sent: true };
 }
 

@@ -1,7 +1,8 @@
+const { protectQuestion, redact, safeContext } = require('./aiPrivacy');
 const { db } = require('../db');
 const { searchDirectors } = require('./aiSearchService');
 const logger = require('../logger');
-const { getAiClient, getOutputText } = require('./aiClient');
+const { assertExternalAiEnabled, getAiClient, getOutputText } = require('./aiClient');
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_HISTORY = 12;
@@ -16,7 +17,8 @@ async function requestAnswer(prompt) {
   try {
     response = await client.request('responses', { model: client.answerModel, input: prompt, max_output_tokens: 700 }, 25000);
   } catch (cause) {
-    logger.warn('ai.assistant_provider_unreachable', { message: cause && cause.message ? cause.message : String(cause) });
+    if (cause.code === 'AI_PRIVACY_BLOCKED') throw cause;
+    logger.warn('ai.assistant_provider_unreachable');
     const error = new Error('Не удалось связаться с AI-ассистентом. Проверьте подключение и попробуйте ещё раз.');
     error.status = 503;
     throw error;
@@ -157,6 +159,8 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
     error.status = 400;
     throw error;
   }
+  assertExternalAiEnabled();
+  const protectedMessage = mode === 'advice' ? protectQuestion(message) : { input: redact(message) };
   let conversation = await getConversation(user.id, conversationId);
   if (conversationId && !conversation) {
     const error = new Error('Разговор не найден.');
@@ -183,7 +187,7 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
   let searchStatus = 'skipped';
   if (mode === 'search') {
     try {
-      ({ matches } = await searchDirectors(user, message));
+      ({ matches } = await searchDirectors(user, protectedMessage.input));
       searchStatus = matches.length ? 'found' : 'empty';
       answer = matches.length
         ? 'В профилях есть опыт по вашему запросу. Ниже можно посмотреть подробности и связаться с коллегами.'
@@ -195,7 +199,7 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
     }
   } else {
     try {
-      answer = await getAdvice(user, conversation, question.id, message);
+      answer = protectedMessage.restore(await getAdvice(user, conversation, question.id, protectedMessage.input));
     } catch (error) {
       await db.prepare('UPDATE ai_messages SET metadata_json = ? WHERE id = ?').run(failed, question.id);
       error.conversationId = conversation.id;
@@ -237,10 +241,11 @@ async function getAdvice(user, conversation, questionId, message) {
     .all(conversation.id, questionId, MAX_HISTORY);
   history.reverse();
 
-  const [schoolContext, developmentContext] = await Promise.all([loadSchoolContext(user.id), loadDevelopmentContext(user.id)]);
-  const historyText = history.map((item) => `${item.role === 'user' ? 'Директор' : 'Ассистент'}: ${item.content}`).join('\n');
+  const [schoolContext, developmentContext] = (await Promise.all([loadSchoolContext(user.id), loadDevelopmentContext(user.id)])).map(safeContext);
+  const historyText = history.map(item => ({ ...item, content: safeContext(item.content) })).filter(item => item.content).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Ассистент'}: ${item.content}`).join('\n');
   const prompt = [
     'Ты персональный AI-ассистент директора школы.',
+    'Метки в квадратных скобках сохраняй без изменений. Не пытайся определить личность.',
     'Отвечай на русском языке, спокойно, практично и без выдуманных фактов.',
     'Работай как наставник: не ограничивайся коротким советом, а помогай директору понять логику решения и развивать управленческие навыки.',
     'Если контекста достаточно, не проси повторно описать ситуацию — дай рабочий ответ и укажи, какие детали можно уточнить для следующего шага.',

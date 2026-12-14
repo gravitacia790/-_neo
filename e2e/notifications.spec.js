@@ -102,6 +102,7 @@ test('event notification opens registration for the exact event and can be remov
     const notice = notices.items.find((item) => item.type === 'event_created' && Number(item.entity_id) === event.id);
     expect(notice).toBeTruthy();
     const item = member.locator('.notif-item[data-id="' + notice.id + '"]');
+    await expect(item).toContainText(event.creator);
     await expect(item.locator('.notif-open')).toBeVisible();
     await expect(item.locator('.notif-link-label')).toHaveText('Перейти к регистрации');
     await item.scrollIntoViewIfNeeded();

@@ -36,6 +36,10 @@ async function initRedisBus() {
         const parsed = JSON.parse(payload);
         if (!parsed || !parsed.type) return;
         if (parsed.senderId === WS_INSTANCE_ID) return;
+        if (parsed.type === 'audience' && Array.isArray(parsed.ids)) {
+          broadcastLocal(parsed.data, new Set(parsed.ids));
+          return;
+        }
         if (parsed.type === 'broadcast') {
           broadcastLocal(parsed.data);
           return;
@@ -143,11 +147,11 @@ function safeSend(client, message) {
   client.send(message);
 }
 
-function broadcastLocal(data) {
+function broadcastLocal(data, audience) {
   if (!wss) return;
   const message = JSON.stringify(data);
   wss.clients.forEach((client) => {
-    if (!client._userId) return;
+    if (!client._userId || (audience && !audience.has(Number(client._userId)))) return;
     safeSend(client, message);
   });
 }
@@ -259,13 +263,19 @@ async function insertNotificationsForUsers(userIds, type, title, message) {
 
 async function broadcastAndInsert(eventType, title, message, excludeUserId, entityId) {
   const exclude = excludeUserId || 0;
-  await db
+  const rows = await db
     .prepare(
       `INSERT INTO notifications (user_id, type, title, message, entity_id)
-     SELECT id, ?, ?, ?, CAST(? AS BIGINT) FROM users WHERE id != ?`
+     SELECT id, ?, ?, ?, CAST(? AS BIGINT) FROM users WHERE id != ?
+       AND (role = 'admin' OR approval_status = 'approved') RETURNING user_id`
     )
-    .run(eventType, title, message, entityId || null, exclude);
-  broadcast({ type: eventType, title, message, entityId: entityId || null, timestamp: new Date().toISOString() });
+    .all(eventType, title, message, entityId || null, exclude);
+  // Use the same approved recipients for the bell, connected sessions and push.
+  const ids = rows.map(row => Number(row.user_id));
+  const data = { type: eventType, title, message, entityId: entityId || null, timestamp: new Date().toISOString() };
+  broadcastLocal(data, new Set(ids));
+  void publishRedisEnvelope({ type: 'audience', ids, data });
+  return ids;
 }
 
 module.exports = {

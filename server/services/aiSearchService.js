@@ -1,3 +1,4 @@
+const { redact, safeContext } = require('./aiPrivacy');
 const crypto = require('crypto');
 const { db } = require('../db');
 const directorsService = require('./directorsService');
@@ -110,13 +111,11 @@ function buildAiProfileText(parts) {
     .join('\n');
 }
 
-// Удаляет из уже проиндексированного текста поля, не подтверждающие опыт.
-// Нужно для старых записей индекса, созданных до исключения этих полей
-// (пока администратор не запустил переиндексацию).
+// Only forward experience fields we know, including the legacy experience label.
 function getMatchableText(sourceText) {
   return String(sourceText || '')
     .split('\n')
-    .filter((line) => !/^(Директор|Школа|Город|Адрес|Хочет узнать|Личные интересы):/.test(line.trim()))
+    .filter((line) => /^(Опыт школы|Личный опыт|Профессиональные навыки|Сильные стороны|Теги опыта|Может помочь, реализованный опыт):/u.test(line.trim()))
     .join('\n');
 }
 
@@ -124,7 +123,8 @@ async function requestAi(client, path, payload) {
   let response;
   try {
     response = await client.request(path, payload, 25000);
-  } catch (_) {
+  } catch (error) {
+    if (error.code === 'AI_PRIVACY_BLOCKED') throw error;
     const err = new Error('Не удалось связаться с AI-сервисом поиска.');
     err.status = 503;
     throw err;
@@ -195,7 +195,7 @@ async function reindexDirectorAi(userId) {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(userId);
     return { indexed: false };
   }
-  const sourceText = buildAiProfileText(parts);
+  const sourceText = safeContext(buildAiProfileText(parts));
   if (!sourceText) {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(userId);
     return { indexed: false, reason: 'empty_profile' };
@@ -260,10 +260,10 @@ async function extractIntent(client, query) {
     if (!jsonMatch) return null;
     const parsed = JSON.parse(jsonMatch[0]);
     if (typeof parsed.task !== 'string' || !Array.isArray(parsed.keywords)) return null;
-    const task = normalizeText(parsed.task).slice(0, 300);
+    const task = normalizeText(redact(parsed.task)).slice(0, 300);
     const keywords = parsed.keywords
       .filter((k) => typeof k === 'string' && normalizeText(k).length >= 2)
-      .map((k) => normalizeText(k))
+      .map((k) => normalizeText(redact(k)))
       .slice(0, 15);
     if (!task || !keywords.length) return null;
     return { task, keywords };
@@ -323,7 +323,7 @@ async function validateRelevantMatches(client, query, intent, matches) {
 }
 
 async function searchDirectors(viewer, query) {
-  const q = normalizeText(query).slice(0, 1000);
+  const q = normalizeText(redact(query)).slice(0, 1000);
   if (q.length < 8) {
     const err = new Error('Опишите задачу чуть подробнее.');
     err.status = 400;
@@ -339,7 +339,16 @@ async function searchDirectors(viewer, query) {
          AND aip.embedding_model = ?`
     )
     .all(viewer.id, client.profileEmbeddingModel);
-  if (!rows.length) {
+  // Check older profiles before sending even the query. Unrecognised fields and
+  // sensitive profiles cannot serve as evidence for recommending a colleague.
+  const eligible = [];
+  for (const [index, row] of rows.entries()) {
+    // Give other requests time to run during a large local catalogue scan.
+    if (index && index % 25 === 0) await new Promise(resolve => setImmediate(resolve));
+    const sourceText = safeContext(getMatchableText(row.source_text));
+    if (sourceText.trim()) eligible.push({ userId: row.user_id, sourceText, embeddingJson: row.embedding_json });
+  }
+  if (!eligible.length) {
     const err = new Error('AI-индекс ещё не подготовлен. Администратору нужно запустить переиндексацию профилей.');
     err.status = 409;
     throw err;
@@ -352,19 +361,14 @@ async function searchDirectors(viewer, query) {
 
   // Этап 2: семантическое ранжирование по расширенному запросу.
   const queryEmbedding = await createEmbedding(client, client.queryEmbeddingModel, semanticQuery);
-  const ranked = rows
-    .map((row) => {
-      const embedding = parseEmbeddingJson(row.embedding_json);
-      const matchableText = getMatchableText(row.source_text);
-      const lexicalMatches = getLexicalMatches(lexicalQuery, matchableText);
-      return {
-        userId: row.user_id,
-        sourceText: matchableText,
-        score: cosineSimilarity(queryEmbedding, embedding),
-        lexicalMatches,
-      };
-    })
-    .filter((row) => row.sourceText.trim() && (row.score >= AI_MIN_SCORE || row.lexicalMatches.length))
+  const ranked = eligible
+    .map(({ userId, sourceText, embeddingJson }) => ({
+      userId,
+      sourceText,
+      score: cosineSimilarity(queryEmbedding, parseEmbeddingJson(embeddingJson)),
+      lexicalMatches: getLexicalMatches(lexicalQuery, sourceText),
+    }))
+    .filter((row) => row.score >= AI_MIN_SCORE || row.lexicalMatches.length)
     .sort((a, b) => (b.score + b.lexicalMatches.length * AI_LEXICAL_BOOST) - (a.score + a.lexicalMatches.length * AI_LEXICAL_BOOST))
     .slice(0, AI_CANDIDATE_LIMIT);
 

@@ -2,7 +2,7 @@ const { db } = require('../db');
 const { orderedEventIds, hasEventStarted } = require('./eventOrder');
 const { cancelParticipation, awardOnce, recordActivity } = require('../rating');
 const { broadcastAndInsert, notifyUser, insertNotification } = require('../ws');
-const { sendPushToMany, sendPushToUser } = require('../push');
+const { sendPushToMany } = require('../push');
 
 async function getSchoolName(userId) {
   const row = await db.prepare('SELECT name FROM schools WHERE user_id = ?').get(userId);
@@ -116,16 +116,14 @@ async function createEvent(user, data) {
     await recordActivity(trx, user.id, 'create_event', `Создал мероприятие "${data.title}"`, 10);
     return created;
   })();
-  await broadcastAndInsert('event_created', 'Новое мероприятие', `Создано мероприятие "${data.title}"`, null, row.id);
-  const recipients = await db
-    .prepare("SELECT id FROM users WHERE role = 'admin' OR approval_status = 'approved'")
-    .all();
+  const author = user.name.trim().replace(/\s+/g, ' ');
+  const recipients = await broadcastAndInsert('event_created', 'Новое мероприятие', `Организатор — ${author}. «${data.title}»`, null, row.id);
   await sendPushToMany(
-    recipients.map((r) => r.id),
+    recipients,
     {
       type: 'event_created',
-      title: 'Новое мероприятие',
-      body: `Создано мероприятие "${data.title}"`,
+      title: `Организатор — ${author}`,
+      body: `Новое мероприятие «${data.title}»`,
       url: `/#events/${row.id}/register`,
       tag: `event_created:${row.id}`,
     }
@@ -185,27 +183,34 @@ async function registerForEvent(user, eventId, data) {
       .run(ev.id, data.employeeName, data.position, data.schoolName, data.phone || '', data.city || '', user.id);
     await awardOnce(trx, user.id, 'event-registration:' + registration.lastInsertRowid, 'participation',
       `Запись на «${ev.title}»`, 2);
-    return { ev };
+    return { ev, registrationId: registration.lastInsertRowid };
   })();
   if (result.error) return result;
 
-  await insertNotification(
-    result.ev.creator_id,
-    'event_registered',
-    'Новый участник',
-    `${data.employeeName} зарегистрирован на "${result.ev.title}"`,
-    result.ev.id
-  );
-  if (result.ev.creator_id !== user.id) {
-    notifyUser(result.ev.creator_id, 'event_registered', { eventId: result.ev.id, employeeName: data.employeeName, registeredBy: user.name });
-    await sendPushToUser(result.ev.creator_id, {
-      type: 'event_registered',
-      title: 'Новый участник',
-      body: `${data.employeeName} зарегистрирован на "${result.ev.title}"`,
-      url: `/#events/${result.ev.id}`,
-      tag: `event_registered:${result.ev.id}`,
-    });
+  const organizer = await db.prepare(
+    "SELECT id FROM users WHERE id = ? AND (role = 'admin' OR approval_status = 'approved')"
+  ).get(result.ev.creator_id);
+  const participant = data.employeeName.trim().replace(/\s+/g, ' ');
+  const message = `${participant} · «${result.ev.title}»`;
+  if (organizer) {
+    await insertNotification(organizer.id, 'event_registered', 'Новый участник', message, result.ev.id);
+    if (Number(organizer.id) !== Number(user.id)) {
+      notifyUser(organizer.id, 'event_registered', {
+        title: 'Новый участник', message, eventId: result.ev.id, employeeName: participant, registeredBy: user.name,
+      });
+    }
   }
+  // The bell is for the organizer. The push goes to other approved directors.
+  const audience = await db.prepare(
+    "SELECT id FROM users WHERE role = 'director' AND approval_status = 'approved' AND id != ?"
+  ).all(user.id);
+  await sendPushToMany(audience.map(row => row.id), {
+    type: 'event_registered',
+    title: `Новый участник — ${participant}`,
+    body: `«${result.ev.title}»`,
+    url: `/#events/${result.ev.id}`,
+    tag: `event_registered:${result.ev.id}:${result.registrationId}`,
+  });
   return { ok: true };
 }
 
@@ -262,14 +267,9 @@ async function deleteEvent(user, eventId) {
   if (!ev) return { error: 'Не найдено', status: 404 };
   if (ev.creator_id !== user.id && user.role !== 'admin') return { error: 'Удалять можно только свои мероприятия', status: 403 };
   await db.prepare('UPDATE events SET deleted_at = NOW() WHERE id = ?').run(ev.id);
-  await broadcastAndInsert('event_deleted', 'Мероприятие удалено', `Мероприятие "${ev.title}" удалено`, ev.creator_id, ev.id);
-  const recipients = await db
-    .prepare(
-      "SELECT id FROM users WHERE id != ? AND (role = 'admin' OR approval_status = 'approved')"
-    )
-    .all(ev.creator_id);
+  const recipients = await broadcastAndInsert('event_deleted', 'Мероприятие удалено', `Мероприятие "${ev.title}" удалено`, ev.creator_id, ev.id);
   await sendPushToMany(
-    recipients.map((r) => r.id),
+    recipients,
     {
       type: 'event_deleted',
       title: 'Мероприятие удалено',

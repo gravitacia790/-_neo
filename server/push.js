@@ -102,7 +102,10 @@ async function removeSubscription(userId, endpoint) {
 async function sendPushToUser(userId, payload) {
   if (!ensureWebPushConfigured()) return { ok: false, skipped: 'push_not_configured' };
   const rows = await db
-    .prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ? ORDER BY last_seen_at DESC LIMIT 10')
+    .prepare(`SELECT s.endpoint, s.p256dh, s.auth
+      FROM push_subscriptions s JOIN users u ON u.id = s.user_id
+      WHERE s.user_id = ? AND (u.role = 'admin' OR u.approval_status = 'approved')
+      ORDER BY s.last_seen_at DESC LIMIT 10`)
     .all(userId);
   if (!rows.length) return { ok: true, delivered: 0 };
 
@@ -153,10 +156,10 @@ async function sendPushToMany(userIds, payload) {
     const placeholders = chunk.map(() => '?').join(',');
     const chunkRows = await db
       .prepare(
-        `SELECT endpoint, p256dh, auth
-         FROM push_subscriptions
-         WHERE user_id IN (${placeholders})
-         ORDER BY last_seen_at DESC`
+        `SELECT s.endpoint, s.p256dh, s.auth
+         FROM push_subscriptions s JOIN users u ON u.id = s.user_id
+         WHERE s.user_id IN (${placeholders}) AND (u.role = 'admin' OR u.approval_status = 'approved')
+         ORDER BY s.last_seen_at DESC`
       )
       .all(...chunk);
     rows.push(...chunkRows);

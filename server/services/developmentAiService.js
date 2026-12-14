@@ -1,3 +1,4 @@
+const { redact, safeContext } = require('./aiPrivacy');
 const { db } = require('../db');
 const logger = require('../logger');
 const { getAiClient, getOutputText } = require('./aiClient');
@@ -50,7 +51,8 @@ function parsePlan(text) {
 
 async function generatePlan(user, request) {
   const client = getAiClient('AI-наставник');
-  const context = await loadContext(user.id);
+  const context = safeContext(await loadContext(user.id));
+  const task = redact(request);
   let response;
   try {
     response = await client.request(
@@ -64,11 +66,12 @@ async function generatePlan(user, request) {
           'Дай 3 или 4 небольших, выполнимых практики: по одной на неделю.\n\nКонтекст директора:\n' +
           context +
           '\n\nЗапрос директора:\n' +
-          request,
+          task,
       },
       30000
     );
-  } catch (_) {
+  } catch (cause) {
+    if (cause.code === 'AI_PRIVACY_BLOCKED') throw cause;
     const error = new Error('Не удалось связаться с AI-наставником. Попробуйте ещё раз.');
     error.status = 503;
     throw error;
