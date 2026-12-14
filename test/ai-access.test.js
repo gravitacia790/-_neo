@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import supertest from 'supertest';
 
 const require = createRequire(import.meta.url);
@@ -34,11 +34,61 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', provider);
 });
 beforeEach(async () => {
+  delete process.env.AI_POLICY_TEXT;
   process.env.EXTERNAL_AI_ENABLED = 'true';
   process.env.EXTERNAL_AI_FEATURES = 'advice';
   process.env.AI_POLICY_VERSION = 'v1';
   await db.exec('DELETE FROM ai_permissions; DELETE FROM ai_messages; DELETE FROM ai_conversations; DELETE FROM director_ai_profiles');
   provider.mockClear();
+});
+afterEach(() => { delete process.env.AI_POLICY_TEXT; });
+
+async function permissionClient() {
+  const agent = supertest.agent(createApp());
+  const bootstrap = await agent.get('/api/auth/me');
+  const csrf = bootstrap.headers['set-cookie'].find(value => value.startsWith('csrf=')).split(';')[0].slice(5);
+  return (method = 'get', suffix = '') => agent[method]('/api/ai/permissions' + suffix)
+    .set('X-CSRF-Token', csrf).set('Authorization', 'Bearer ' + signToken(viewer));
+}
+
+it('binds a voluntary grant to one account, purpose and exact terms', async () => {
+  const call = await permissionClient();
+  expect((await call()).body.revision).toBe('');
+  const post = data => call('post', '/advice').send(data);
+  await post({ accepted: true, revision: 'v1' }).expect(409);
+  process.env.AI_POLICY_TEXT = 'Условия для теста';
+  const { revision, items } = (await call()).body;
+  expect(items.every(item => !item.active)).toBe(true);
+  const body = { accepted: true, revision };
+  await post({ ...body, userId: 2 }).expect(400);
+  await post({ ...body, accepted: false }).expect(400);
+  await call('post', '/plan').send(body).expect(403);
+  await post(body).expect(204);
+  await post(body).expect(204);
+  expect(await db.prepare('SELECT user_id, purpose FROM ai_permissions').all()).toEqual([{ user_id: 1, purpose: 'advice' }]);
+  expect(provider).not.toHaveBeenCalled();
+  await sendMessage(viewer, null, task);
+  expect(provider).toHaveBeenCalledOnce();
+  process.env.AI_POLICY_TEXT = 'Другие условия';
+  await post(body).expect(409);
+  await expect(sendMessage(viewer, null, task)).rejects.toMatchObject({ code: 'AI_PERMISSION_REQUIRED' });
+  process.env.EXTERNAL_AI_ENABLED = 'false';
+  await call('delete', '/advice').expect(204);
+  expect((await call()).body.items.every(item => !item.stored)).toBe(true);
+  expect(provider).toHaveBeenCalledOnce();
+});
+
+it('keeps independent grants and withdrawal history when granting again', async () => {
+  process.env.AI_POLICY_TEXT = 'Учебная версия';
+  process.env.EXTERNAL_AI_FEATURES = 'advice,plan,search,index';
+  const call = await permissionClient();
+  const body = { accepted: true, revision: (await call()).body.revision };
+  for (const key of ['advice', 'plan', 'search', 'index']) await call('post', '/' + key).send(body).expect(204);
+  await call('delete', '/advice').expect(204);
+  expect((await call()).body.items.filter(item => item.active).map(item => item.purpose)).toEqual(['search', 'index', 'plan']);
+  await call('post', '/advice').send(body).expect(204);
+  expect(await db.prepare('SELECT id FROM ai_permissions').all()).toHaveLength(5);
+  expect(provider).not.toHaveBeenCalled();
 });
 afterAll(async () => { vi.unstubAllGlobals(); await pool.end(); });
 

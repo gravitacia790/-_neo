@@ -1,4 +1,5 @@
 import { API } from './api.js';
+import { bindAiPermissions } from './ai-permissions.js';
 import { bindDirectorActions } from './directors-actions.js';
 import { renderDirectorCard } from './directors-ui.js';
 import { confirmDialog, escapeHtml, notify } from './utils.js';
@@ -139,6 +140,7 @@ export function renderAiAssistant(container) {
       <div class="ai-history">
         <select id="aiAssistantConversation" class="ai-assistant-conversations" aria-label="Разговор"><option value="">Новый разговор</option></select>
         <div class="ai-history-actions">
+          <button type="button" id="aiPermissions" aria-haspopup="dialog">Разрешения</button>
           <button type="button" id="deleteAiConversation" disabled>Удалить разговор</button>
           <button type="button" id="clearAiConversations" disabled>Очистить всю историю</button>
         </div>
@@ -154,6 +156,7 @@ export function renderAiAssistant(container) {
       <div class="ai-assistant-form__footer"><span>Запрос обрабатывает Яндекс. Не вводите ФИО, контакты и данные учеников.</span><button class="save-btn" type="submit">Отправить</button></div>
     </form>`);
   container.insertBefore(panel, container.firstChild);
+  bindAiPermissions(panel);
 
   var messages = panel.querySelector('#aiAssistantMessages');
   var form = panel.querySelector('#aiAssistantForm');

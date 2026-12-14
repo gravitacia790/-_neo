@@ -176,6 +176,31 @@ body.keyboard-open .directors-to-top {
   width: 310px;
 }
 
+.ai-permissions {
+  width: min(94vw, 540px);
+  max-height: 88dvh;
+  padding: 16px;
+  border: none;
+  border-radius: 18px;
+  color: #252434;
+  background: white;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ai-permissions[open] { display: flex; flex-direction: column; }
+.ai-permissions::backdrop { background: rgba(25, 20, 35, .52); }
+.ai-permissions header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-permissions h3, .ai-permissions h4, .ai-permissions p { margin: 6px 0; }
+.ai-permissions [role="status"] { color: var(--crimson); }
+.ai-permission-items { overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; }
+.ai-permissions .ai-terms { white-space: pre-wrap; }
+.ai-permissions section { border-top: 1px solid #dedde4; padding: 14px 0; }
+.ai-permissions label, .ai-permissions strong { display: block; margin: 8px 0; }
+.ai-permissions button {
+  min-height: 44px; padding: 8px 12px; border: none; border-radius: 10px;
+  font: inherit; color: var(--crimson); background: #f9eef2; cursor: pointer;
+}
+.ai-permissions button:disabled { opacity: .55; cursor: default; }
 .ai-history-actions {
   display: flex;
   justify-content: space-between;
