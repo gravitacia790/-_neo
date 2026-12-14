@@ -200,6 +200,29 @@ test.describe('UI buttons DB flows', () => {
     await adminBtn.click();
     await expect(page.locator('#admin [data-admin-panel="overview"].active')).toBeVisible();
     await expect(page.locator('#admin .admin-metric-grid')).toBeVisible();
+    const features = [];
+    await page.route('**/api/ai/control', async (route) => {
+      if (route.request().method() === 'PUT') features.push(route.request().postDataJSON().features);
+      await route.fulfill({
+        json: {
+          central: true,
+          configured: true,
+          allowed: ['advice', 'index', 'search', 'plan'],
+          features: features.at(-1) || [],
+          revision: features.length,
+        },
+      });
+    });
+    await page.click('[data-admin-section="ai-control"]');
+    const settings = page.locator('.admin-ai');
+    await expect(settings.locator('[value="search"]')).toBeDisabled();
+    await settings.locator('[value="advice"]').check();
+    await settings.locator('[data-save]').click();
+    await page.locator('[data-dialog-action="confirm"]').click();
+    await expect(settings.getByRole('status')).toHaveText('Настройки сохранены.');
+    await settings.locator('[data-stop]').click();
+    await expect(settings.getByRole('status')).toHaveText('Все функции выключены.');
+    expect(features).toEqual([['advice'], []]);
     await page.click('#adminTabs [data-admin-section="events"]');
     const confirm = page.locator('.confirm-speaker-btn[data-id="' + event.id + '"]');
     await confirm.click();

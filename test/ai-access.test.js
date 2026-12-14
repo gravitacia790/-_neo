@@ -34,11 +34,90 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', provider);
 });
 beforeEach(async () => {
+  process.env.AI_ACCESS_MODE = 'individual';
+  delete process.env.AI_BASIS_REF;
+  await db.exec("DELETE FROM ai_control_log; DELETE FROM ai_exclusions; UPDATE ai_control SET revision=0, binding='', features=''");
   process.env.EXTERNAL_AI_ENABLED = 'true';
   process.env.EXTERNAL_AI_FEATURES = 'advice';
   process.env.AI_POLICY_VERSION = 'v1';
   await db.exec('DELETE FROM ai_permissions; DELETE FROM ai_messages; DELETE FROM ai_conversations; DELETE FROM director_ai_profiles');
   provider.mockClear();
+});
+const access = require('../server/services/aiAccess');
+function central() {
+  process.env.AI_ACCESS_MODE = 'central';
+  process.env.AI_BASIS_REF = 'fixture-only';
+  process.env.EXTERNAL_AI_FEATURES = 'advice,plan,search,index';
+}
+
+it('central access requires a configured basis, an admin switch and current approval, without creating grants', async () => {
+  central();
+  await grant(1, 'advice');
+  await expect(requirePermission(1, 'advice')).rejects.toMatchObject({ status: 403 });
+  delete process.env.AI_BASIS_REF;
+  await expect(access.setControl(1, 0, ['advice'])).rejects.toMatchObject({ status: 400 });
+  central();
+  await expect(access.setControl(1, 0, ['search'])).rejects.toMatchObject({ status: 400 });
+  await access.setControl(1, 0, ['advice']);
+  await expect(access.setControl(1, 0, [])).rejects.toMatchObject({ status: 409 });
+  const { id } = await db.prepare("INSERT INTO users (email,name,password_hash,role,approval_status) VALUES ('new@example.test','Test','-','director','pending') RETURNING id").get();
+  await expect(requirePermission(id, 'advice')).rejects.toMatchObject({ status: 403 });
+  await db.prepare("UPDATE users SET approval_status='approved' WHERE id=?").run(id);
+  await requirePermission(id, 'advice');
+  await requirePermission(2, 'advice');
+  await expect(requirePermission(2, 'index')).rejects.toMatchObject({ status: 403 });
+  expect(await db.prepare('SELECT id FROM ai_permissions').all()).toHaveLength(1);
+  process.env.AI_POLICY_VERSION = 'v2';
+  await expect(requirePermission(id, 'advice')).rejects.toMatchObject({ status: 403 });
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it('restricts central controls to admins and records changes, including a global stop', async () => {
+  central();
+  const agent = supertest.agent(createApp());
+  const bootstrap = await agent.get('/api/auth/me');
+  const csrf = bootstrap.headers['set-cookie'].find(value => value.startsWith('csrf=')).split(';')[0].slice(5);
+  const update = (user, revision, features) => agent.put('/api/ai/control').set('X-CSRF-Token', csrf)
+    .set('Authorization', 'Bearer ' + signToken(user)).send({ revision, features });
+  await update(viewer, 0, ['advice']).expect(403);
+  await agent.get('/api/ai/control').set('Authorization', 'Bearer ' + signToken(viewer)).expect(403);
+  const admin = await db.prepare("INSERT INTO users (email,name,password_hash,role,approval_status) VALUES ('admin2@example.test','Admin','-','admin','approved') RETURNING id,email,role,name").get();
+  await update(admin, 0, ['advice']).expect(200);
+  await requirePermission(1, 'advice');
+  await update(admin, 1, []).expect(200);
+  await expect(sendMessage(viewer, null, task)).rejects.toMatchObject({ status: 403 });
+  expect(await db.prepare('SELECT features FROM ai_control_log ORDER BY revision').all()).toEqual([{ features: 'advice' }, { features: '' }]);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it('limits advice to the current question and respects withdrawal after reactivation', async () => {
+  central();
+  await access.setControl(1, 0, ['advice']);
+  await db.exec("UPDATE profiles SET experience='Прежняя практика' WHERE user_id=1");
+  const first = await sendMessage(viewer, null, 'Вопрос о школьной медиации');
+  await sendMessage(viewer, first.conversation.id, task);
+  expect(JSON.parse(provider.mock.calls[1][1].body).input).not.toMatch(/Прежняя практика|школьной медиации/);
+  await access.revokePermission(1, 'advice');
+  await access.setControl(1, 1, []);
+  await access.setControl(1, 2, ['advice']);
+  await expect(sendMessage(viewer, null, task)).rejects.toMatchObject({ code: 'AI_PERMISSION_REQUIRED' });
+  expect(provider).toHaveBeenCalledTimes(2);
+});
+
+it('central search ignores legacy vectors, and an index withdrawn in flight cannot return', async () => {
+  central();
+  await access.setControl(1, 0, ['search', 'index']);
+  await db.exec(`INSERT INTO director_ai_profiles (user_id,source_hash,source_text,embedding_json,embedding_model)
+    VALUES (2,'fixture','Личный опыт: медиация','[1,0,0]','emb://fixture-folder/text-embeddings-v2-doc/latest')`);
+  await expect(searchDirectors(viewer, task)).rejects.toMatchObject({ status: 409 });
+  expect(provider).not.toHaveBeenCalled();
+  await db.exec("UPDATE profiles SET experience='Наставничество' WHERE user_id=1");
+  provider.mockImplementationOnce(async () => {
+    await access.revokePermission(1, 'index');
+    return { ok: true, status: 200, json: async () => ({ data: [{ embedding: [1,0,0] }] }) };
+  });
+  await expect(reindexDirectorAi(1)).rejects.toMatchObject({ status: 403 });
+  expect(await db.prepare('SELECT user_id FROM director_ai_profiles WHERE user_id=1').all()).toHaveLength(0);
 });
 afterAll(async () => { vi.unstubAllGlobals(); await pool.end(); });
 

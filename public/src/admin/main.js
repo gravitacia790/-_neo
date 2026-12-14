@@ -1,4 +1,5 @@
 import { bindAdminActions } from './logic.js';
+import { bindAiControl } from './ai-control.js';
 import { bindAdminTabs, buildAdminTabs, getAdminSectionRegistry } from './ui.js';
 import { API } from '../api.js';
 import { isAdmin } from '../utils.js';
@@ -46,6 +47,7 @@ export function renderAdminPanel() {
 
       container.innerHTML = html;
       bindAdminTabs(container);
+      bindAiControl(container);
       bindAdminActions(container, {
         applications: applications,
         registrations: registrations,

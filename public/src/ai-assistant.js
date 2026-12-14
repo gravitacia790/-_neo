@@ -94,9 +94,10 @@ function appendMessage(container, role, content, matches) {
 }
 
 function renderWelcome(container) {
-  var welcome = container.closest('.ai-assistant-panel').querySelector('.ai-modes').hidden
+  var group = container.closest('.ai-assistant-panel').querySelector('.ai-modes');
+  var welcome = group.dataset.welcome || (group.hidden
     ? 'Опишите ситуацию в школе — помогу разобраться и составить план действий.'
-    : 'Опишите ситуацию в школе — помогу разобраться, составить план действий или найти коллегу с похожим опытом.';
+    : 'Опишите ситуацию в школе — помогу разобраться, составить план действий или найти коллегу с похожим опытом.');
   setHtml(
     container,
     html`<div class="ai-assistant-message ai-assistant-message--assistant">
@@ -181,6 +182,19 @@ export function renderAiAssistant(container) {
       var data = await API.getAiConversations();
       if (!current()) return;
       if (openLatest) modeGroup.hidden = data.adviceOnly === true;
+      if (openLatest && Array.isArray(data.modes)) {
+        modeGroup.hidden = data.modes.length < 2;
+        if (!data.modes.length) {
+          modeGroup.dataset.welcome = 'ИИ выключен. История доступна, а коллег можно найти в каталоге.';
+          form.style.display = 'none';
+          input.disabled = true;
+        } else if (data.modes[0] === 'search') {
+          modeGroup.dataset.welcome = 'Опишите задачу, чтобы найти коллегу с подходящим опытом.';
+          const search = modeGroup.querySelector('[value="search"]');
+          search.checked = true;
+          search.dispatchEvent(new Event('change'));
+        }
+      }
       var list = data.conversations || [];
       var id = openLatest ? list[0]?.id : select.value;
       select.replaceChildren(new Option('Новый разговор', ''));

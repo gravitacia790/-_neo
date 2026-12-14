@@ -5,9 +5,22 @@ const adminRequired = require('../middleware/adminRequired');
 const { safe } = require('../middleware/safe');
 const aiSearchService = require('../services/aiSearchService');
 const aiAssistantService = require('../services/aiAssistantService');
-const { enabled } = require('../services/aiAccess');
+const { enabled, central, status, setControl } = require('../services/aiAccess');
 
 const router = express.Router();
+
+router.get('/control', authRequired, adminRequired, safe('ai')(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await status());
+}));
+
+router.put('/control', authRequired, adminRequired, safe('ai')(async (req, res) => {
+  const data = z.object({
+    revision: z.number().int().nonnegative(),
+    features: z.array(z.enum(['advice', 'index', 'search', 'plan'])).max(4),
+  }).strict().safeParse(req.body);
+  if (!data.success) return res.status(400).json({ error: 'Некорректные настройки ИИ.' });
+  res.json(await setControl(req.user.id, data.data.revision, data.data.features));
+}));
 
 const searchSchema = z.object({
   query: z.string().min(8).max(1000),
@@ -35,8 +48,10 @@ router.get(
   '/conversations',
   authRequired,
   safe('ai')(async (req, res) => {
-    const adviceOnly = enabled('advice') && !(enabled('search') && enabled('index'));
-    res.json({ conversations: await aiAssistantService.listConversations(req.user.id), adviceOnly });
+    const features = central() ? (await status()).features : null;
+    const modes = features?.filter(key => key === 'search' || key === 'advice');
+    const adviceOnly = modes ? modes.length === 1 && modes[0] === 'advice' : enabled('advice') && !(enabled('search') && enabled('index'));
+    res.json({ conversations: await aiAssistantService.listConversations(req.user.id), adviceOnly, modes });
   })
 );
 
@@ -141,8 +156,8 @@ router.post(
   adminRequired,
   safe('ai')(async (req, res) => {
     try {
-      await aiSearchService.ensureAiIndex();
-      res.json({ ok: true });
+      const counts = await aiSearchService.ensureAiIndex();
+      res.json({ ok: true, ...counts });
     } catch (err) {
       res.status(err.status || 500).json({ error: err.message || 'AI-индекс временно недоступен' });
     }

@@ -1,5 +1,5 @@
 const { redact, safeContext } = require('./aiPrivacy');
-const { requirePermission, policyVersion, assertExternalAiEnabled } = require('./aiAccess');
+const { requirePermission, policyVersion, assertExternalAiEnabled, central } = require('./aiAccess');
 const crypto = require('crypto');
 const { db } = require('../db');
 const directorsService = require('./directorsService');
@@ -191,10 +191,11 @@ function parseEmbeddingJson(value) {
 async function reindexDirectorAi(userId) {
   const client = getAiClient(null, 'index');
   if (!client) return { skipped: true, reason: 'not_configured' };
+  let binding;
   try {
-    await requirePermission(userId, 'index');
+    binding = await requirePermission(userId, 'index');
   } catch (err) {
-    if (err.code !== 'AI_PERMISSION_REQUIRED') throw err;
+    if (!['AI_PERMISSION_REQUIRED', 'EXTERNAL_AI_DISABLED'].includes(err.code)) throw err;
     return { skipped: true, reason: 'permission_required' };
   }
   const parts = await fetchProfileRows(userId);
@@ -210,9 +211,9 @@ async function reindexDirectorAi(userId) {
   const sourceHash = hashText(sourceText);
   const model = client.profileEmbeddingModel;
   const existing = await db
-    .prepare('SELECT source_hash, embedding_model FROM director_ai_profiles WHERE user_id = ?')
+    .prepare('SELECT source_hash, embedding_model, central_binding FROM director_ai_profiles WHERE user_id = ?')
     .get(userId);
-  if (existing?.source_hash === sourceHash && existing.embedding_model === model) {
+  if (existing?.source_hash === sourceHash && existing.embedding_model === model && existing.central_binding === (binding || null)) {
     return { indexed: false, unchanged: true };
   }
   await requirePermission(userId, 'index');
@@ -222,16 +223,17 @@ async function reindexDirectorAi(userId) {
     await requirePermission(userId, 'index', trx);
     await trx
       .prepare(
-        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
-         VALUES (?, ?, ?, ?, ?, NOW())
+        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, central_binding, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, NOW())
          ON CONFLICT (user_id) DO UPDATE SET
            source_hash = EXCLUDED.source_hash,
            source_text = EXCLUDED.source_text,
            embedding_json = EXCLUDED.embedding_json,
            embedding_model = EXCLUDED.embedding_model,
+           central_binding = EXCLUDED.central_binding,
            updated_at = NOW()`
       )
-      .run(userId, sourceHash, sourceText, JSON.stringify(embedding), model);
+      .run(userId, sourceHash, sourceText, JSON.stringify(embedding), model, binding || null);
   })();
   return { indexed: true };
 }
@@ -247,9 +249,12 @@ async function ensureAiIndex() {
        LIMIT ?`
     )
     .all(MAX_INDEXED_DIRECTORS);
+  let available = 0;
   for (const row of rows) {
-    await reindexDirectorAi(row.id);
+    const result = await reindexDirectorAi(row.id);
+    if (result.indexed || result.unchanged) available++;
   }
+  return { available, checked: rows.length };
 }
 
 // ЭТАП 1 двухэтапного анализа: LLM интерпретирует запрос — формулирует
@@ -343,8 +348,14 @@ async function searchDirectors(viewer, query) {
   }
   const client = getAiClient('AI-поиск', 'search');
   assertExternalAiEnabled('index');
-  await requirePermission(viewer.id, 'search');
-  const rows = await db
+  const binding = await requirePermission(viewer.id, 'search');
+  const rows = central() ? await db.prepare(
+    `SELECT aip.user_id, aip.source_text, aip.embedding_json
+     FROM director_ai_profiles aip JOIN users u ON u.id = aip.user_id
+     LEFT JOIN ai_exclusions x ON x.user_id = u.id AND x.purpose = 'index'
+     WHERE x.user_id IS NULL AND aip.central_binding = ? AND u.role = 'director'
+       AND u.approval_status = 'approved' AND u.id <> ? AND aip.embedding_model = ?`
+  ).all(binding, viewer.id, client.profileEmbeddingModel) : await db
     .prepare(
       `SELECT aip.user_id, aip.source_text, aip.embedding_json
        FROM director_ai_profiles aip
@@ -352,7 +363,7 @@ async function searchDirectors(viewer, query) {
        JOIN ai_permissions p ON p.user_id = u.id AND p.purpose = 'index' AND p.policy_version = ?
          AND p.revoked_at IS NULL AND p.granted_at <= NOW()
        WHERE u.role = 'director' AND u.approval_status = 'approved' AND u.id <> ?
-         AND aip.embedding_model = ?`
+         AND aip.embedding_model = ? AND aip.central_binding IS NULL`
     )
     .all(policyVersion(), viewer.id, client.profileEmbeddingModel);
   // Check older profiles before sending even the query. Unrecognised fields and

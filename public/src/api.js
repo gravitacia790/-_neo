@@ -178,6 +178,8 @@ export var API = (function () {
         mode: mode,
       });
     },
+    aiControl: () => request('GET', '/api/ai/control'),
+    saveAiControl: (revision, features) => request('PUT', '/api/ai/control', { revision, features }),
     reindexAllAi: function () {
       return request('POST', '/api/ai/reindex-all');
     },

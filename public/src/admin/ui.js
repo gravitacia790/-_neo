@@ -19,6 +19,7 @@ export function getAdminSectionRegistry(data) {
     { id: 'registrations', label: 'Регистрации', render: function () { return buildRegistrationsSection(data.registrations); } },
     { id: 'materials', label: 'Материалы', render: function () { return buildMaterialsSection(data.materials, data.events); } },
     { id: 'broadcasts', label: 'Рассылки', render: function () { return buildBroadcastsSection(data.events, data.announcements); } },
+    { id: 'ai-control', label: 'Яндекс AI', render: () => h`<section class="admin-section" data-admin-panel="ai-control"></section>` },
   ];
 }
 

@@ -2,7 +2,7 @@ const { protectQuestion, redact, safeContext } = require('./aiPrivacy');
 const { db } = require('../db');
 const { searchDirectors } = require('./aiSearchService');
 const logger = require('../logger');
-const { requirePermission, assertExternalAiEnabled } = require('./aiAccess');
+const { requirePermission, assertExternalAiEnabled, central } = require('./aiAccess');
 const { getAiClient, getOutputText } = require('./aiClient');
 
 const MAX_MESSAGE_LENGTH = 4000;
@@ -234,7 +234,7 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
 }
 
 async function getAdvice(user, conversation, questionId, message) {
-  const history = await db
+  const history = central() ? [] : await db
     .prepare(
       `SELECT role, content
        FROM ai_messages
@@ -245,7 +245,8 @@ async function getAdvice(user, conversation, questionId, message) {
     .all(conversation.id, questionId, MAX_HISTORY);
   history.reverse();
 
-  const [schoolContext, developmentContext] = (await Promise.all([loadSchoolContext(user.id), loadDevelopmentContext(user.id)])).map(safeContext);
+  const [schoolContext, developmentContext] = central() ? ['', ''] :
+    (await Promise.all([loadSchoolContext(user.id), loadDevelopmentContext(user.id)])).map(safeContext);
   const historyText = history.map(item => ({ ...item, content: safeContext(item.content) })).filter(item => item.content).map((item) => `${item.role === 'user' ? 'Пользователь' : 'Ассистент'}: ${item.content}`).join('\n');
   const prompt = [
     'Ты персональный AI-ассистент директора школы.',

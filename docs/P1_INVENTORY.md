@@ -2,7 +2,7 @@
 
 14.12.2026 · [План](P1_PLAN.md) · [Движение данных](P1_FLOWS.md) · [Риски](P1_RISKS.md)
 
-Проверена локальная схема ветки codex/release-2026-12-13. В пустой pg-mem выполнены миграции 001–027. Из information_schema.columns получены 36 таблиц и 255 полей. Значения из пилота не читались. Это описание возможностей схемы, наполнение таблиц и расхождения с VPS требуют отдельной сверки.
+Проверена локальная схема ветки codex/release-2026-12-13. В пустой pg-mem выполнены миграции 001–028. Из information_schema.columns получены 39 таблиц и 269 полей. Значения из пилота не читались. Это описание возможностей схемы, наполнение таблиц и расхождения с VPS требуют отдельной сверки.
 
 | Таблица | Назначение и ограничения | Поля |
 |---|---|---|
@@ -29,7 +29,7 @@
 | announcements | Сообщение, автор и группа получателей. | id, title, message, audience, created_by, created_at, sent_at, recipient_count |
 | max_link_tokens | Одноразовая привязка MAX. Закрытые служебные значения. | id, user_id, nonce, used, expires_at, created_at |
 | analytics_events | Событие, автор и произвольные метаданные. Нужен список разрешённых полей. | id, user_id, type, meta, created_at |
-| director_ai_profiles | Поисковый текст, хеш и вектор связаны с аккаунтом. | user_id, source_hash, source_text, embedding_json, updated_at, embedding_model |
+| director_ai_profiles | Поисковый текст, хеш и вектор связаны с аккаунтом. | user_id, source_hash, source_text, embedding_json, updated_at, embedding_model, central_binding |
 | ai_search_logs | Запрос, автор и список найденных директоров. | id, user_id, query, matched_director_ids, created_at |
 | phone_visibility_requests | Кто запросил доступ к телефону и как ответил владелец. | id, requester_id, target_id, status, created_at, responded_at |
 | ai_conversations | Заголовок диалога может содержать начало вопроса. | id, user_id, title, created_at, updated_at |
@@ -41,6 +41,9 @@
 | registration_applications | Заявка, решение администратора, контакты и хеш выбранного пароля. | id, link_id, name, email, status, user_id, reviewed_by, reviewed_at, delivery_status, delivery_started_at, credentials_sent_at, created_at, password_hash, uses_chosen_password, email_verified_at |
 | registration_verifications | Проверка почты до создания аккаунта. Срок действия кода не означает удаления заявки. | id, link_id, name, email, password_hash, code_hash, expires_at, attempts |
 | rating_awards | Учёт выданных баллов и ключ действия. | user_id, award_key, points |
+| ai_control | Текущий набор функций, отпечаток конфигурации и номер редакции. | id, revision, binding, features |
+| ai_control_log | Кто и когда менял настройки, версия и ссылка на основание. Не записывать ключи и текст запросов. | revision, actor_id, policy_version, basis_ref, features, changed_at |
+| ai_exclusions | Индивидуальные исключения сохраняются при изменении централизованных настроек. | user_id, purpose, excluded_at |
 | ai_permissions | Отдельное подтверждение для конкретной цели и версии условий. Хранится ссылка на основание и дата отзыва. | id, user_id, purpose, policy_version, evidence_ref, granted_at, revoked_at |
 
 ## За пределами таблиц
