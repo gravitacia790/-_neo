@@ -176,27 +176,6 @@ body.keyboard-open .directors-to-top {
   width: 310px;
 }
 
-.ai-permissions {
-  margin: 18px 0;
-  padding: 0 14px;
-  border: 1px solid #dedde4;
-  border-radius: 14px;
-  line-height: 1.45;
-  scroll-margin-top: 84px;
-  overflow-wrap: anywhere;
-}
-.ai-permissions summary { padding: 14px 0; font-weight: 600; color: var(--crimson); cursor: pointer; }
-.ai-permissions input[type="checkbox"] { width: auto; margin-right: 6px; }
-.ai-permissions h4, .ai-permissions p { margin: 6px 0; }
-.ai-permissions [role="status"] { color: var(--crimson); }
-.ai-permissions .ai-terms { white-space: pre-wrap; }
-.ai-permissions section { border-top: 1px solid #dedde4; padding: 14px 0; }
-.ai-permissions label, .ai-permissions strong { display: block; margin: 8px 0; }
-.ai-permissions button {
-  min-height: 44px; padding: 8px 12px; border: none; border-radius: 10px;
-  font: inherit; color: var(--crimson); background: #f9eef2; cursor: pointer;
-}
-.ai-permissions button:disabled { opacity: .55; cursor: default; }
 .ai-history-actions {
   display: flex;
   justify-content: space-between;

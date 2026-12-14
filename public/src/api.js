@@ -164,10 +164,6 @@ export var API = (function () {
     deleteAiConversation: function (id) {
       return request('DELETE', '/api/ai/conversations/' + id);
     },
-    aiPermissions: () => request('GET', '/api/ai/permissions'),
-    allowAi: (purpose, revision) => request('POST', '/api/ai/permissions/' + purpose, { revision, accepted: true }),
-    revokeAi: purpose => request('DELETE', '/api/ai/permissions/' + purpose),
-    updateMyAiIndex: () => request('POST', '/api/ai/reindex/me'),
     clearAiConversations: function () {
       return request('DELETE', '/api/ai/conversations', { confirm: true });
     },

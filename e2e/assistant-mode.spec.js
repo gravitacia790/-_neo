@@ -1,50 +1,6 @@
 const { test, expect } = require('@playwright/test');
 const { registerDirector } = require('./helpers/registration');
 
-test('director controls individual AI permissions from the mobile profile', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 740 });
-  await registerDirector(page);
-  let active = false;
-  const writes = [];
-  await page.route('**/api/ai/permissions', (route) =>
-    route.fulfill({
-      json: {
-        version: 'test',
-        revision: 'test:sample',
-        terms: 'Учебные условия',
-        items: [
-          { purpose: 'advice', title: 'Советы', description: 'Вопрос', available: true, active, stored: active },
-          { purpose: 'index', title: 'Участие в подборе', description: 'Опыт', available: false },
-        ],
-      },
-    })
-  );
-  await page.route('**/api/ai/permissions/advice', (route) => {
-    active = route.request().method() === 'POST';
-    writes.push(active ? route.request().postDataJSON() : 'revoke');
-    return route.fulfill({ status: 204 });
-  });
-  await page.locator('#directorSegments [data-segment="ai"]').click();
-  await expect(page.locator('.ai-history-actions button')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Разрешения' })).toHaveCount(0);
-  await page.locator('#mobileMoreBtn').click();
-  await page.locator('#moreSheet [data-tab="profile"]').click();
-  await page.locator('#uniqueExperience').fill('Сохранить черновик');
-  const settings = page.locator('#profile .ai-permissions');
-  await settings.locator('summary').click();
-  await expect(settings).toContainText('Учебные условия');
-  await expect(settings.getByRole('checkbox')).toHaveCount(1);
-  const allow = settings.getByRole('button', { name: 'Разрешить' });
-  await expect(allow).toBeDisabled();
-  await settings.getByRole('checkbox').check();
-  await allow.click();
-  await settings.getByRole('button', { name: 'Отозвать разрешение' }).click();
-  await expect(settings).toContainText('Разрешение отозвано');
-  await settings.locator('summary').click();
-  await expect(page.locator('#uniqueExperience')).toHaveValue('Сохранить черновик');
-  expect(writes).toEqual([{ revision: 'test:sample', accepted: true }, 'revoke']);
-});
-
 test('advice alone needs no mode selector and still sends in one click', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await registerDirector(page);

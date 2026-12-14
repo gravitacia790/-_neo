@@ -5,7 +5,7 @@ const adminRequired = require('../middleware/adminRequired');
 const { safe } = require('../middleware/safe');
 const aiSearchService = require('../services/aiSearchService');
 const aiAssistantService = require('../services/aiAssistantService');
-const { enabled, permissions, grantPermission } = require('../services/aiAccess');
+const { enabled } = require('../services/aiAccess');
 
 const router = express.Router();
 
@@ -148,17 +148,6 @@ router.post(
     }
   })
 );
-
-router.get('/permissions', authRequired, safe('ai')(async (req, res) => {
-  res.set('Cache-Control', 'no-store').json(await permissions(req.user.id));
-}));
-
-router.post('/permissions/:purpose', authRequired, safe('ai')(async (req, res) => {
-  const parsed = z.object({ revision: z.string().min(1), accepted: z.literal(true) }).strict().safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Подтвердите условия для выбранной функции.' });
-  await grantPermission(req.user.id, req.params.purpose, parsed.data.revision);
-  res.sendStatus(204);
-}));
 
 // A withdrawal must remain possible even when the external provider is disabled.
 router.delete('/permissions/:purpose', authRequired, safe('ai')(async (req, res) => {
