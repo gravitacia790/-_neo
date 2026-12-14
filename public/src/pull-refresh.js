@@ -13,7 +13,7 @@ var formBaselines = {};
 function formState(root) {
   if (!root) return '';
   return JSON.stringify(Array.from(root.querySelectorAll('input, textarea, select')).filter(function (field) {
-    return !field.disabled && !field.readOnly && !field.closest('#ratingDisplay') && !['button', 'submit', 'hidden'].includes(field.type);
+    return !field.disabled && !field.readOnly && !field.closest('#ratingDisplay, .ai-permissions') && !['button', 'submit', 'hidden'].includes(field.type);
   }).map(function (field) {
     return [field.id || field.className, field.type, field.type === 'checkbox' || field.type === 'radio' ? field.checked : field.value];
   }));

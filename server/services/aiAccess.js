@@ -37,7 +37,7 @@ async function permissions(userId) {
 async function grantPermission(userId, purpose, revision) {
   if (!Object.hasOwn(scopes, purpose) || !available(purpose)) throw denied();
   if (!revision || revision !== policy().revision) {
-    throw Object.assign(new Error('Условия недоступны или изменились. Откройте разрешения заново.'), { status: 409 });
+    throw Object.assign(new Error('Условия недоступны или изменились. Откройте настройки заново.'), { status: 409 });
   }
   await db.transaction(async trx => {
     const user = await trx.prepare('SELECT role, approval_status FROM users WHERE id = ? FOR UPDATE').get(userId);
@@ -58,7 +58,7 @@ function enabled(purpose) {
 }
 
 function denied() {
-  return Object.assign(new Error('Запрос не отправлен. Откройте «AI» → «Разрешения» и проверьте доступ к этой функции.'), {
+  return Object.assign(new Error('Запрос не отправлен. Откройте «Профиль» → «Настройки Яндекса» и проверьте доступ к этой функции.'), {
     status: 403, code: 'AI_PERMISSION_REQUIRED',
   });
 }

@@ -1,7 +1,7 @@
 const { test, expect } = require('@playwright/test');
 const { registerDirector } = require('./helpers/registration');
 
-test('director controls individual AI permissions from the mobile chat', async ({ page }) => {
+test('director controls individual AI permissions from the mobile profile', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await registerDirector(page);
   let active = false;
@@ -25,19 +25,23 @@ test('director controls individual AI permissions from the mobile chat', async (
     return route.fulfill({ status: 204 });
   });
   await page.locator('#directorSegments [data-segment="ai"]').click();
-  await page.locator('#aiAssistantInput').fill('Сохранить черновик');
-  await page.locator('#aiPermissions').click();
-  const dialog = page.getByRole('dialog', { name: 'Разрешения ИИ' });
-  await expect(dialog).toContainText('Учебные условия');
-  await expect(dialog.getByRole('checkbox')).toHaveCount(1);
-  const allow = dialog.getByRole('button', { name: 'Разрешить' });
+  await expect(page.locator('.ai-history-actions button')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Разрешения' })).toHaveCount(0);
+  await page.locator('#mobileMoreBtn').click();
+  await page.locator('#moreSheet [data-tab="profile"]').click();
+  await page.locator('#uniqueExperience').fill('Сохранить черновик');
+  const settings = page.locator('#profile .ai-permissions');
+  await settings.locator('summary').click();
+  await expect(settings).toContainText('Учебные условия');
+  await expect(settings.getByRole('checkbox')).toHaveCount(1);
+  const allow = settings.getByRole('button', { name: 'Разрешить' });
   await expect(allow).toBeDisabled();
-  await dialog.getByRole('checkbox').check();
+  await settings.getByRole('checkbox').check();
   await allow.click();
-  await dialog.getByRole('button', { name: 'Отозвать разрешение' }).click();
-  await expect(dialog).toContainText('Разрешение отозвано');
-  await dialog.getByRole('button', { name: 'Закрыть' }).click();
-  await expect(page.locator('#aiAssistantInput')).toHaveValue('Сохранить черновик');
+  await settings.getByRole('button', { name: 'Отозвать разрешение' }).click();
+  await expect(settings).toContainText('Разрешение отозвано');
+  await settings.locator('summary').click();
+  await expect(page.locator('#uniqueExperience')).toHaveValue('Сохранить черновик');
   expect(writes).toEqual([{ revision: 'test:sample', accepted: true }, 'revoke']);
 });
 

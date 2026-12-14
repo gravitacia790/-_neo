@@ -36,6 +36,8 @@ export function loadUserDataIntoForms() {
       document.getElementById('uniqueExperience').value = profile.experience || '';
       document.getElementById('personalInterests').value = profile.interests || '';
       document.getElementById('mentorCheckbox').checked = !!profile.isMentor;
+      const aiSettings = document.querySelector('#profile .ai-permissions');
+      if (aiSettings) aiSettings.open = false;
       document.getElementById('consentCheckbox').checked = !!profile.consent;
 
       var photoPreview = document.getElementById('photoPreview');

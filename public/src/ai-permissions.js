@@ -15,30 +15,25 @@ function itemView(item, revision) {
   </section>`;
 }
 
-export function bindAiPermissions(panel) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'ai-permissions';
-  dialog.setAttribute('aria-labelledby', 'aiPermissionTitle');
-  setHtml(dialog, html`<header><h3 id="aiPermissionTitle">Разрешения ИИ</h3>
-    <button type="button" autofocus>Закрыть</button></header>
-    <div role="status"></div><div class="ai-permission-items"></div>`);
-  panel.append(dialog);
-  const list = dialog.querySelector('.ai-permission-items');
-  const status = dialog.querySelector('[role="status"]');
+export function bindAiPermissions(settings) {
+  const list = settings.querySelector('.ai-permission-items');
+  const status = settings.querySelector('[role="status"]');
   let pending = false;
   let revision;
   async function load() {
     const data = await API.aiPermissions();
     revision = data.revision;
-    setHtml(list, html`<p>Яндекс AI Studio обрабатывает данные отдельно для каждой выбранной функции. Не указывайте контакты и данные учеников. Фильтр может пропустить личные сведения.</p>
+    setHtml(list, html`<p>Выберите, для каких функций передавать данные в Яндекс AI Studio. Настройки применяются сразу, отдельно от сохранения профиля. Не указывайте контакты и данные учеников. Фильтр может пропустить личные сведения.</p>
       ${revision ? html`<h4>Условия · ${data.version}</h4><p class="ai-terms">${data.terms}</p>`
         : html`<p>Новые разрешения пока недоступны.</p>`}
       <p>Отзыв остановит новые запросы для выбранной функции. Уже переданные данные и история чатов сохранятся. При отказе от участия в подборе удалится ваш поисковый индекс ИИ.</p>
       ${data.items.map(item => itemView(item, revision))}`);
   }
-  dialog.querySelector('header button').onclick = () => dialog.close();
-  panel.querySelector('#aiPermissions').onclick = async () => {
-    dialog.showModal();
+  settings.ontoggle = async () => {
+    if (!settings.open) {
+      list.replaceChildren();
+      return;
+    }
     if (pending) return;
     pending = true;
     list.replaceChildren();
@@ -48,7 +43,7 @@ export function bindAiPermissions(panel) {
       status.textContent = '';
       list.scrollTop = 0;
     } catch {
-      status.textContent = 'Не удалось загрузить разрешения. Откройте окно заново.';
+      status.textContent = 'Не удалось загрузить разрешения. Откройте настройки заново.';
     } finally { pending = false; }
   };
   list.onchange = event => {
@@ -81,10 +76,10 @@ export function bindAiPermissions(panel) {
       }
       await load();
       status.textContent = result;
-      list.querySelector('[data-purpose="' + purpose + '"]')?.scrollIntoView({ block: 'nearest' });
+      settings.scrollIntoView({ block: 'start' });
     } catch (error) {
       list.replaceChildren();
-      status.textContent = (error.message || 'Не удалось проверить состояние.') + ' Откройте разрешения заново.';
+      status.textContent = (error.message || 'Не удалось проверить состояние.') + ' Откройте настройки заново.';
     } finally {
       pending = false;
       list.inert = false;
