@@ -5,7 +5,7 @@ const adminRequired = require('../middleware/adminRequired');
 const { safe } = require('../middleware/safe');
 const aiSearchService = require('../services/aiSearchService');
 const aiAssistantService = require('../services/aiAssistantService');
-const { enabled, central, status, setControl } = require('../services/aiAccess');
+const { enabled, central, status, setControl, topicsOnly } = require('../services/aiAccess');
 
 const router = express.Router();
 
@@ -51,7 +51,7 @@ router.get(
     const features = central() ? (await status()).features : null;
     const modes = features?.filter(key => key === 'search' || key === 'advice');
     const adviceOnly = modes ? modes.length === 1 && modes[0] === 'advice' : enabled('advice') && !(enabled('search') && enabled('index'));
-    res.json({ conversations: await aiAssistantService.listConversations(req.user.id), adviceOnly, modes });
+    res.json({ conversations: await aiAssistantService.listConversations(req.user.id), adviceOnly, modes, topicsOnly: topicsOnly() });
   })
 );
 

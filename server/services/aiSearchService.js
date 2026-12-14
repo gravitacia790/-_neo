@@ -1,5 +1,5 @@
 const { redact, safeContext } = require('./aiPrivacy');
-const { requirePermission, policyVersion, assertExternalAiEnabled, central } = require('./aiAccess');
+const { requirePermission, policyVersion, assertExternalAiEnabled, central, topicsOnly } = require('./aiAccess');
 const crypto = require('crypto');
 const { db } = require('../db');
 const directorsService = require('./directorsService');
@@ -339,6 +339,29 @@ async function validateRelevantMatches(client, query, intent, matches) {
   return parsed;
 }
 
+async function localMatches(viewer, query) {
+  await requirePermission(viewer.id, 'search');
+  const rows = await db.prepare(
+    `SELECT u.id, p.experience, s.useful_experience
+     FROM users u LEFT JOIN profiles p ON p.user_id=u.id LEFT JOIN schools s ON s.user_id=u.id
+     LEFT JOIN ai_exclusions x ON x.user_id=u.id AND x.purpose='index'
+     WHERE u.role='director' AND u.approval_status='approved' AND u.id <> ? AND x.user_id IS NULL
+     ORDER BY u.id`
+  ).all(viewer.id);
+  const ranked = rows.map(row => {
+    const personal = getLexicalMatches(query, row.experience);
+    const school = getLexicalMatches(query, row.useful_experience);
+    return { id: row.id, score: new Set([...personal, ...school]).size,
+      reason: personal.length ? 'Совпадение в личном опыте директора' : 'Совпадение в практике школы' };
+  }).filter(item => item.score).sort((a,b) => b.score - a.score).slice(0, AI_RESULT_LIMIT);
+  const matches = [];
+  for (const item of ranked) {
+    const result = await directorsService.getDirectorById(viewer, item.id);
+    if (result?.director) matches.push({ director: result.director, reason: item.reason, score: item.score / getMeaningfulTerms(query).length });
+  }
+  return { query, intent: null, matches };
+}
+
 async function searchDirectors(viewer, query) {
   const q = normalizeText(redact(query)).slice(0, 1000);
   if (q.length < 8) {
@@ -346,6 +369,7 @@ async function searchDirectors(viewer, query) {
     err.status = 400;
     throw err;
   }
+  if (topicsOnly()) return localMatches(viewer, q);
   const client = getAiClient('AI-поиск', 'search');
   assertExternalAiEnabled('index');
   const binding = await requirePermission(viewer.id, 'search');

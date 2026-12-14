@@ -183,6 +183,11 @@ export function renderAiAssistant(container) {
       if (!current()) return;
       if (openLatest) modeGroup.hidden = data.adviceOnly === true;
       if (openLatest && Array.isArray(data.modes)) {
+        if (data.topicsOnly) {
+          const reindex = container.querySelector('.ai-admin-tools');
+          if (reindex) reindex.style.display = 'none';
+          modeGroup.dataset.welcome = 'Даю общие советы по школьным темам. В Яндекс передаётся только типовая задача, без переписки и профиля.';
+        }
         modeGroup.hidden = data.modes.length < 2;
         if (!data.modes.length) {
           modeGroup.dataset.welcome = 'ИИ выключен. История доступна, а коллег можно найти в каталоге.';

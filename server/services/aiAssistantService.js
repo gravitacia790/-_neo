@@ -2,9 +2,10 @@ const { protectQuestion, redact, safeContext } = require('./aiPrivacy');
 const { db } = require('../db');
 const { searchDirectors } = require('./aiSearchService');
 const logger = require('../logger');
-const { requirePermission, assertExternalAiEnabled, central } = require('./aiAccess');
+const { requirePermission, assertExternalAiEnabled, central, topicsOnly } = require('./aiAccess');
 const { getAiClient, getOutputText } = require('./aiClient');
 
+const { fixedPrompt } = require('./aiTopics');
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_HISTORY = 12;
 
@@ -12,12 +13,12 @@ function normalizeText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
-async function requestAnswer(prompt, userId) {
+async function requestAnswer(prompt, userId, topicQuestion) {
   const client = getAiClient('AI-ассистент', 'advice');
   await requirePermission(userId, 'advice');
   let response;
   try {
-    response = await client.request('responses', { model: client.answerModel, input: prompt, max_output_tokens: 700 }, 25000);
+    response = await client.request('responses', { model: client.answerModel, input: prompt, topicQuestion, max_output_tokens: 700 }, 25000);
   } catch (cause) {
     if (cause.code === 'AI_PRIVACY_BLOCKED') throw cause;
     logger.warn('ai.assistant_provider_unreachable');
@@ -162,8 +163,9 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
     throw error;
   }
   await requirePermission(user.id, mode);
-  if (mode === 'search') assertExternalAiEnabled('index');
+  if (mode === 'search' && !topicsOnly()) assertExternalAiEnabled('index');
   const protectedMessage = mode === 'advice' ? protectQuestion(message) : { input: redact(message) };
+  if (topicsOnly() && mode === 'advice') fixedPrompt(mode, protectedMessage.input);
   let conversation = await getConversation(user.id, conversationId);
   if (conversationId && !conversation) {
     const error = new Error('Разговор не найден.');
@@ -234,6 +236,10 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
 }
 
 async function getAdvice(user, conversation, questionId, message) {
+  if (topicsOnly()) {
+    const response = await requestAnswer('', user.id, message);
+    return getOutputText(response) || 'Не удалось получить ответ. Попробуйте ещё раз.';
+  }
   const history = central() ? [] : await db
     .prepare(
       `SELECT role, content

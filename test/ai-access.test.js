@@ -44,6 +44,50 @@ beforeEach(async () => {
   provider.mockClear();
 });
 const access = require('../server/services/aiAccess');
+it('topics sends identical fixed prompts for different directors and never embeds or sends the local query', async () => {
+  process.env.AI_ACCESS_MODE = 'topics';
+  process.env.EXTERNAL_AI_FEATURES = 'advice,plan,search,index';
+  delete process.env.AI_POLICY_VERSION;
+  expect((await access.status()).features).toEqual(['advice', 'search', 'plan']);
+  const q = 'Помоги организовать наставничество. Анна Миронова, школа № 652, demo@example.invalid, Неизвестноеслово.';
+  await sendMessage(viewer, null, q);
+  await sendMessage({ ...viewer, id: 2 }, null, 'Наставничество для коллег. УникальныйМаркер.');
+  const [a,b] = provider.mock.calls.map(call => JSON.parse(call[1].body));
+  expect(a.input).toContain('наставничество');
+  expect(a.input).not.toMatch(/652|Маркер|Миронова|demo|Неизвестноеслово|ЛИЦО/);
+  expect(a).toEqual(b);
+  expect(a.store).toBe(false);
+  await expect(sendMessage(viewer, null, 'Уникальная строка без темы')).rejects.toMatchObject({ status: 422 });
+  await expect(access.setControl(1, 0, ['index'])).rejects.toMatchObject({ status: 400 });
+  expect(await reindexDirectorAi(1)).toMatchObject({ skipped: true });
+  await db.exec("INSERT INTO profiles(user_id,experience) VALUES (2,'Школьная медиация')");
+  const found = await sendMessage(viewer, null, 'Кто внедрил школьную медиацию?', 'search');
+  expect(found.matches).toHaveLength(1);
+  await access.revokePermission(2, 'index');
+  expect((await searchDirectors(viewer,'Школьная медиация')).matches).toHaveLength(0);
+  expect(provider).toHaveBeenCalledTimes(2);
+  await access.setControl(1, 0, []);
+  await expect(sendMessage(viewer, null, q)).rejects.toMatchObject({ status: 403 });
+  expect((await access.status()).features).toEqual([]);
+  expect(await db.prepare('SELECT id FROM ai_permissions').all()).toEqual([]);
+});
+
+it('topics rejects a raw payload and builds plan prompts only from internal labels', async () => {
+  process.env.AI_ACCESS_MODE = 'topics';
+  process.env.EXTERNAL_AI_FEATURES = 'advice,plan,search';
+  const client = require('../server/services/aiClient').getAiClient('test','advice');
+  expect(() => client.request('responses', { input: 'Запрос о наставничестве' }, 1000)).toThrow();
+  expect(() => client.request('embeddings', { input: 'Профиль' }, 1000)).toThrow();
+  await db.exec("UPDATE profiles SET experience='КонтрольныйМаркер' WHERE user_id=1");
+  provider.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({
+    output_text: JSON.stringify({ title: 'План', actions: [1,2,3,4].map(weekNumber => ({ title: 'Задача', description: 'Детали', weekNumber })) })
+  }) }));
+  await generatePlan(viewer, 'Медиация в центре «КонтрольныйМаркер»');
+  expect(provider).toHaveBeenCalledOnce();
+  const body = JSON.parse(provider.mock.calls[0][1].body);
+  expect(body.input).toContain('школьная медиация');
+  expect(body.input).not.toContain('КонтрольныйМаркер');
+});
 function central() {
   process.env.AI_ACCESS_MODE = 'central';
   process.env.AI_BASIS_REF = 'fixture-only';

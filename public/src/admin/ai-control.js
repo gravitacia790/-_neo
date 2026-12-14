@@ -15,7 +15,8 @@ export function bindAiControl(container) {
   let pending = false;
   function render(state, note = '') {
     const allowed = state.allowed;
-    const hint = !state.central ? 'Централизованный режим на сервере выключен. Действуют индивидуальные разрешения.' :
+    const hint = state.topicsOnly ? 'Яндекс получает только типовую задачу по теме. Вопросы, история и профили остаются в Гравитации.' :
+      !state.central ? 'Централизованный режим на сервере выключен. Действуют индивидуальные разрешения.' :
       !state.configured || !allowed.length ? 'Для запуска проверьте функции, ключи, версию условий и основание обработки на сервере.' :
         'Доступ для всех одобренных директоров, включая новых. Индивидуальные отказы сохраняются.';
     setHtml(panel, html`<div class="admin-ai">
@@ -23,7 +24,8 @@ export function bindAiControl(container) {
       <p role="status">${note}</p>
       <fieldset><legend>Функции для директоров</legend>
         ${choices.map(([key, title, description]) => html`<label>
-          <input type="checkbox" value="${key}"><span><strong>${title}</strong>${description}</span>
+          <input type="checkbox" value="${key}"><span><strong>${title}</strong>${state.topicsOnly ?
+            ({ advice: 'Общий совет по теме вопроса.', plan: 'План по выбранной теме.', index: 'Внешняя индексация недоступна.', search: 'Поиск по словам в опыте директоров и практиках школ на сервере Гравитации.' })[key] : description}</span>
         </label>`)}
       </fieldset>
       <div class="admin-ai-actions"><button type="button" class="save-btn" data-save>Применить</button>
@@ -39,7 +41,7 @@ export function bindAiControl(container) {
     const rebuild = panel.querySelector('[data-index]');
     const selected = () => inputs.filter(el => el.checked).map(el => el.value);
     function sync() {
-      search.disabled = !index.checked || !allowed.includes('search');
+      search.disabled = (!state.topicsOnly && !index.checked) || !allowed.includes('search');
       if (search.disabled) search.checked = false;
       const changed = inputs.some(el => el.checked !== state.features.includes(el.value));
       save.disabled = !changed;
@@ -56,7 +58,7 @@ export function bindAiControl(container) {
       if (pending) return;
       if (features.length && !await confirmDialog({
         title: 'Применить настройки Яндекса?',
-        message: 'Изменения затронут всех одобренных директоров. Проверьте, что для выбранных функций подтверждено основание обработки. Фильтр может пропустить личные сведения.',
+        message: state.topicsOnly ? 'Изменения затронут всех одобренных директоров. Профили и переписка остаются на сервере.' : 'Изменения затронут всех одобренных директоров. Проверьте, что для выбранных функций подтверждено основание обработки. Фильтр может пропустить личные сведения.',
         confirmText: 'Применить',
       })) return;
       pending = true;

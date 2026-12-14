@@ -62,6 +62,7 @@ async function generatePlan(user, request) {
       'responses',
       {
         model: client.answerModel,
+        topicQuestion: task,
         input:
           'Ты методист и AI-наставник директора школы. Создай реалистичный трек развития на 4 недели. ' +
           'Не выдумывай нормативные требования и не используй персональные данные учеников. ' +

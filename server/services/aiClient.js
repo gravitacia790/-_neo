@@ -1,6 +1,8 @@
 const { redact } = require('./aiPrivacy');
 
-const { assertExternalAiEnabled, enabled } = require('./aiAccess');
+const { assertExternalAiEnabled, enabled, topicsOnly } = require('./aiAccess');
+
+const { fixedPrompt } = require('./aiTopics');
 
 function getAiClient(feature, purpose) {
   if (!feature && !enabled(purpose)) return null;
@@ -33,7 +35,12 @@ function getAiClient(feature, purpose) {
       assertExternalAiEnabled(purpose);
       // Allow only the two expected text payloads. Check the final input before fetch.
       if (path !== 'responses' && path !== 'embeddings') throw new Error('Unsupported AI request');
-      const body = { model: payload.model, input: redact(payload.input) };
+      if (topicsOnly() && (path !== 'responses' || !['advice', 'plan'].includes(purpose))) {
+        throw Object.assign(new Error('Внешняя индексация выключена.'), { status: 403 });
+      }
+      const body = topicsOnly()
+        ? { model: this.answerModel, input: fixedPrompt(purpose, redact(payload.topicQuestion || '')) }
+        : { model: payload.model, input: redact(payload.input) };
       if (path === 'responses') {
         body.store = false;
         if (payload.max_output_tokens !== undefined) body.max_output_tokens = payload.max_output_tokens;

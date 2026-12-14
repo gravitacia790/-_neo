@@ -2,14 +2,18 @@ const { db } = require('../db');
 const { createHash } = require('node:crypto');
 const purposes = ['advice', 'search', 'index', 'plan'];
 
+function topicsOnly() {
+  return process.env.AI_ACCESS_MODE === 'topics';
+}
+
 function central() {
-  return process.env.AI_ACCESS_MODE === 'central';
+  return topicsOnly() || process.env.AI_ACCESS_MODE === 'central';
 }
 
 function config() {
-  const version = (process.env.AI_POLICY_VERSION || '').trim();
-  const basis = (process.env.AI_BASIS_REF || '').trim();
-  const configured = Boolean(central() && version && basis && process.env.YANDEX_API_KEY?.trim() &&
+  const version = topicsOnly() ? 'topics-v1' : (process.env.AI_POLICY_VERSION || '').trim();
+  const basis = topicsOnly() ? '' : (process.env.AI_BASIS_REF || '').trim();
+  const configured = Boolean(central() && version && (topicsOnly() || basis) && process.env.YANDEX_API_KEY?.trim() &&
     process.env.YANDEX_FOLDER_ID?.trim() && process.env.EXTERNAL_AI_ENABLED === 'true');
   const allowed = configured ? purposes.filter(enabled) : [];
   const binding = createHash('sha256').update(JSON.stringify([version, basis, process.env.YANDEX_FOLDER_ID, allowed])).digest('hex');
@@ -19,13 +23,15 @@ function config() {
 async function control(conn = db, lock = false) {
   const row = await conn.prepare('SELECT * FROM ai_control WHERE id = 1' + (lock ? ' FOR UPDATE' : '')).get();
   const cfg = config();
-  const features = row.binding === cfg.binding ? cfg.allowed.filter(key => row.features.split(',').includes(key)) : [];
+  // Only an explicitly configured fixed-topic deployment can start before the first admin change.
+  const features = topicsOnly() && row.revision === 0 ? cfg.allowed :
+    row.binding === cfg.binding ? cfg.allowed.filter(key => row.features.split(',').includes(key)) : [];
   return { ...cfg, revision: row.revision, features };
 }
 
 async function status() {
   const { configured, allowed, features, version, revision } = await control();
-  return { central: central(), configured, allowed, features, version, revision };
+  return { central: central(), topicsOnly: topicsOnly(), configured, allowed, features, version, revision };
 }
 
 async function setControl(actorId, revision, features) {
@@ -33,7 +39,7 @@ async function setControl(actorId, revision, features) {
     const state = await control(trx, true);
     if (state.revision !== revision) throw Object.assign(new Error('Настройки уже изменились. Обновите страницу.'), { status: 409 });
     if (features.some(key => !state.allowed.includes(key)) ||
-        (features.includes('search') && !features.includes('index'))) {
+        (!topicsOnly() && features.includes('search') && !features.includes('index'))) {
       throw Object.assign(new Error('Проверьте доступные функции. Для поиска нужна индексация.'), { status: 400 });
     }
     const selected = purposes.filter(key => features.includes(key)).join(',');
@@ -47,7 +53,8 @@ async function setControl(actorId, revision, features) {
 
 function enabled(purpose) {
   return process.env.EXTERNAL_AI_ENABLED === 'true' &&
-    ['individual', 'central'].includes(process.env.AI_ACCESS_MODE || 'individual') &&
+    ['individual', 'central', 'topics'].includes(process.env.AI_ACCESS_MODE || 'individual') &&
+    !(topicsOnly() && purpose === 'index') &&
     purposes.includes(purpose) &&
     (process.env.EXTERNAL_AI_FEATURES || '').split(',').map(key => key.trim()).includes(purpose);
 }
@@ -103,4 +110,4 @@ async function revokePermission(userId, purpose) {
     if (purpose === 'index') await trx.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(userId);
   })();
 }
-module.exports = { enabled, assertExternalAiEnabled, policyVersion, requirePermission, revokePermission, central, status, setControl };
+module.exports = { enabled, assertExternalAiEnabled, policyVersion, requirePermission, revokePermission, central, status, setControl, topicsOnly };
