@@ -11,11 +11,12 @@ let fetchMock;
 
 beforeEach(() => {
   vi.stubEnv('EXTERNAL_AI_ENABLED', 'true');
+  vi.stubEnv('EXTERNAL_AI_FEATURES', 'advice');
   vi.stubEnv('YANDEX_API_KEY', 'fixture');
   vi.stubEnv('YANDEX_FOLDER_ID', 'fixture');
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
-  client = getAiClient();
+  client = getAiClient(null, 'advice');
 });
 
 afterEach(() => {

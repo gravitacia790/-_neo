@@ -1,4 +1,5 @@
 const { redact, safeContext } = require('./aiPrivacy');
+const { requirePermission, policyVersion, assertExternalAiEnabled } = require('./aiAccess');
 const crypto = require('crypto');
 const { db } = require('../db');
 const directorsService = require('./directorsService');
@@ -188,8 +189,14 @@ function parseEmbeddingJson(value) {
 }
 
 async function reindexDirectorAi(userId) {
-  const client = getAiClient();
+  const client = getAiClient(null, 'index');
   if (!client) return { skipped: true, reason: 'not_configured' };
+  try {
+    await requirePermission(userId, 'index');
+  } catch (err) {
+    if (err.code !== 'AI_PERMISSION_REQUIRED') throw err;
+    return { skipped: true, reason: 'permission_required' };
+  }
   const parts = await fetchProfileRows(userId);
   if (!parts) {
     await db.prepare('DELETE FROM director_ai_profiles WHERE user_id = ?').run(userId);
@@ -208,24 +215,29 @@ async function reindexDirectorAi(userId) {
   if (existing?.source_hash === sourceHash && existing.embedding_model === model) {
     return { indexed: false, unchanged: true };
   }
+  await requirePermission(userId, 'index');
   const embedding = await createEmbedding(client, model, sourceText);
-  await db
-    .prepare(
-      `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
-       VALUES (?, ?, ?, ?, ?, NOW())
-       ON CONFLICT (user_id) DO UPDATE SET
-         source_hash = EXCLUDED.source_hash,
-         source_text = EXCLUDED.source_text,
-         embedding_json = EXCLUDED.embedding_json,
-         embedding_model = EXCLUDED.embedding_model,
-         updated_at = NOW()`
-    )
-    .run(userId, sourceHash, sourceText, JSON.stringify(embedding), model);
+  // Lock the current grant until the upsert commits so withdrawal cannot leave a stale index.
+  await db.transaction(async trx => {
+    await requirePermission(userId, 'index', trx);
+    await trx
+      .prepare(
+        `INSERT INTO director_ai_profiles (user_id, source_hash, source_text, embedding_json, embedding_model, updated_at)
+         VALUES (?, ?, ?, ?, ?, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET
+           source_hash = EXCLUDED.source_hash,
+           source_text = EXCLUDED.source_text,
+           embedding_json = EXCLUDED.embedding_json,
+           embedding_model = EXCLUDED.embedding_model,
+           updated_at = NOW()`
+      )
+      .run(userId, sourceHash, sourceText, JSON.stringify(embedding), model);
+  })();
   return { indexed: true };
 }
 
 async function ensureAiIndex() {
-  getAiClient('AI-поиск');
+  getAiClient('AI-поиск', 'index');
   const rows = await db
     .prepare(
       `SELECT id
@@ -329,16 +341,20 @@ async function searchDirectors(viewer, query) {
     err.status = 400;
     throw err;
   }
-  const client = getAiClient('AI-поиск');
+  const client = getAiClient('AI-поиск', 'search');
+  assertExternalAiEnabled('index');
+  await requirePermission(viewer.id, 'search');
   const rows = await db
     .prepare(
       `SELECT aip.user_id, aip.source_text, aip.embedding_json
        FROM director_ai_profiles aip
        JOIN users u ON u.id = aip.user_id
+       JOIN ai_permissions p ON p.user_id = u.id AND p.purpose = 'index' AND p.policy_version = ?
+         AND p.revoked_at IS NULL AND p.granted_at <= NOW()
        WHERE u.role = 'director' AND u.approval_status = 'approved' AND u.id <> ?
          AND aip.embedding_model = ?`
     )
-    .all(viewer.id, client.profileEmbeddingModel);
+    .all(policyVersion(), viewer.id, client.profileEmbeddingModel);
   // Check older profiles before sending even the query. Unrecognised fields and
   // sensitive profiles cannot serve as evidence for recommending a colleague.
   const eligible = [];
@@ -355,11 +371,13 @@ async function searchDirectors(viewer, query) {
   }
 
   // Этап 1: понять задачу и расширить её синонимами. При сбое используем исходный запрос.
+  await requirePermission(viewer.id, 'search');
   const intent = await extractIntent(client, q);
   const semanticQuery = intent ? q + '\nЗадача: ' + intent.task + '\nТемы: ' + intent.keywords.join(', ') : q;
   const lexicalQuery = intent ? q + ' ' + intent.keywords.join(' ') : q;
 
   // Этап 2: семантическое ранжирование по расширенному запросу.
+  await requirePermission(viewer.id, 'search');
   const queryEmbedding = await createEmbedding(client, client.queryEmbeddingModel, semanticQuery);
   const ranked = eligible
     .map(({ userId, sourceText, embeddingJson }) => ({
@@ -385,6 +403,8 @@ async function searchDirectors(viewer, query) {
   }
 
   // Similarity selects candidates only. A card requires a positive assessment.
+  for (const item of matches) await requirePermission(item.director.id, 'index');
+  await requirePermission(viewer.id, 'search');
   let validations;
   try {
     validations = await validateRelevantMatches(client, q, intent, matches);

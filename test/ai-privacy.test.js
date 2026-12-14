@@ -49,12 +49,13 @@ it.each([
 
 it('checks the final outgoing payload and only passes supported fields', async () => {
   vi.stubEnv('EXTERNAL_AI_ENABLED', 'true');
+  vi.stubEnv('EXTERNAL_AI_FEATURES', 'advice');
   vi.stubEnv('YANDEX_API_KEY', 'fake');
   vi.stubEnv('YANDEX_FOLDER_ID', 'fake');
   const capture = vi.fn();
   vi.stubGlobal('fetch', capture);
   try {
-    const client = require('../server/services/aiClient').getAiClient();
+    const client = require('../server/services/aiClient').getAiClient(null, 'advice');
     expect(() => client.request('responses', { input: 'Ученик рассказал о себе' }, 1000)).toThrow();
     expect(() => client.request('responses', { input: [{ text: 'test' }] }, 1000)).toThrow();
     expect(capture).not.toHaveBeenCalled();
@@ -81,9 +82,10 @@ it('blocks all external AI flows before writes and rechecks existing clients', a
   vi.stubEnv('YANDEX_API_KEY', 'fixture');
   vi.stubEnv('YANDEX_FOLDER_ID', 'fixture');
   vi.stubEnv('EXTERNAL_AI_ENABLED', 'true');
+  vi.stubEnv('EXTERNAL_AI_FEATURES', 'advice');
   try {
     const { getAiClient } = require('../server/services/aiClient');
-    const client = getAiClient();
+    const client = getAiClient(null, 'advice');
     const { reindexDirectorAi, searchDirectors, ensureAiIndex } = require('../server/services/aiSearchService');
     const { sendMessage } = require('../server/services/aiAssistantService');
     const { generatePlan } = require('../server/services/developmentAiService');
@@ -91,7 +93,7 @@ it('blocks all external AI flows before writes and rechecks existing clients', a
     const denied = { status: 403, code: 'EXTERNAL_AI_DISABLED' };
     for (const flag of [undefined, 'false', '1', 'TRUE']) {
       vi.stubEnv('EXTERNAL_AI_ENABLED', flag);
-      expect(getAiClient()).toBeNull();
+      expect(getAiClient(null, 'advice')).toBeNull();
       expect(() => client.request('responses', { input: 'test' }, 500)).toThrow(expect.objectContaining(denied));
       expect((await reindexDirectorAi(1)).skipped).toBe(true);
       for (const run of [

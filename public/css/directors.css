@@ -210,6 +210,10 @@ body.keyboard-open .directors-to-top {
   background: transparent;
 }
 
+.ai-modes[hidden] {
+  display: none;
+}
+
 .ai-modes {
   display: flex;
   flex-wrap: wrap;

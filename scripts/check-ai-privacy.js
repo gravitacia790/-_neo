@@ -82,6 +82,7 @@ async function run() {
   await db.exec(
     "INSERT INTO users (email,name,password_hash,role,approval_status) VALUES ('demo@example.invalid','PRIVATE_AUTHOR','-','director','approved'),('second@example.invalid','PRIVATE_PEER','-','director','approved')"
   );
+  await require('../test/helpers/ai-permissions.cjs').permitFixtures(db);
   const viewer = { id: 1, role: 'director' };
   await db
     .prepare(

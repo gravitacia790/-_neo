@@ -1,4 +1,5 @@
 const { redact, safeContext } = require('./aiPrivacy');
+const { requirePermission } = require('./aiAccess');
 const { db } = require('../db');
 const logger = require('../logger');
 const { getAiClient, getOutputText } = require('./aiClient');
@@ -50,9 +51,11 @@ function parsePlan(text) {
 }
 
 async function generatePlan(user, request) {
-  const client = getAiClient('AI-наставник');
+  const client = getAiClient('AI-наставник', 'plan');
+  await requirePermission(user.id, 'plan');
   const context = safeContext(await loadContext(user.id));
   const task = redact(request);
+  await requirePermission(user.id, 'plan');
   let response;
   try {
     response = await client.request(

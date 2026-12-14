@@ -5,6 +5,7 @@ const adminRequired = require('../middleware/adminRequired');
 const { safe } = require('../middleware/safe');
 const aiSearchService = require('../services/aiSearchService');
 const aiAssistantService = require('../services/aiAssistantService');
+const { enabled } = require('../services/aiAccess');
 
 const router = express.Router();
 
@@ -34,7 +35,8 @@ router.get(
   '/conversations',
   authRequired,
   safe('ai')(async (req, res) => {
-    res.json({ conversations: await aiAssistantService.listConversations(req.user.id) });
+    const adviceOnly = enabled('advice') && !(enabled('search') && enabled('index'));
+    res.json({ conversations: await aiAssistantService.listConversations(req.user.id), adviceOnly });
   })
 );
 
@@ -146,5 +148,13 @@ router.post(
     }
   })
 );
+
+// A withdrawal must remain possible even when the external provider is disabled.
+router.delete('/permissions/:purpose', authRequired, safe('ai')(async (req, res) => {
+  const purpose = req.params.purpose;
+  if (!['advice', 'search', 'index', 'plan'].includes(purpose)) return res.sendStatus(404);
+  await require('../services/aiAccess').revokePermission(req.user.id, purpose);
+  res.sendStatus(204);
+}));
 
 module.exports = router;

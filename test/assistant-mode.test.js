@@ -23,6 +23,7 @@ beforeAll(async () => {
     INSERT INTO director_ai_profiles (user_id,source_hash,source_text,embedding_json,embedding_model)
     VALUES (2,'fixture','Может помочь, реализованный опыт: медиация и инженерные классы','[1,0,0]',
     'emb://fixture-folder/text-embeddings-v2-doc/latest')`);
+  await require('./helpers/ai-permissions.cjs').permitFixtures(db);
   vi.stubGlobal('fetch', async (url, opts) => {
     const { input } = JSON.parse(opts.body);
     inputs?.push(input);
@@ -191,6 +192,7 @@ it('keeps identity fields local in embeddings, previous indexes, advice and deve
   const { generatePlan } = require('../server/services/developmentAiService');
   const person = await db.prepare("INSERT INTO users (email,name,password_hash,role,approval_status) VALUES ('private@example.invalid','PRIVATE_PERSON','-','director','approved') RETURNING id").get();
   const id = person.id;
+  await require('./helpers/ai-permissions.cjs').permitFixtures(db, id);
   await db.prepare("INSERT INTO profiles (user_id, experience, interests, city) VALUES (?, 'Служба медиации','PRIVATE_HOBBY','PRIVATE_CITY')").run(id);
   await db.prepare("INSERT INTO schools (user_id, name, address, useful_experience) VALUES (?, 'PRIVATE_SCHOOL','PRIVATE_ADDRESS','Инженерные классы')").run(id);
   const original = global.fetch;

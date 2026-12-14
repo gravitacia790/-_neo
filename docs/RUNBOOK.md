@@ -1,6 +1,6 @@
 # RUNBOOK — Гравитация
 
-Operational guide for local development, production deployment, checks, and basic incident handling.
+The live invitation-only pilot runs on AdminVPS in Moscow. The ministry data centre is the planned migration target. Local setup instructions apply to isolated development databases.
 
 Product context and the canonical terminology are in [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md). This runbook describes the operational implementation, not a change to the closed-club access policy.
 
@@ -96,7 +96,11 @@ Open:
 http://localhost:3000
 ```
 
-The frontend is built before the development server starts. For production, run `npm run build`, then `npm start`. The `.env` file, PostgreSQL data, user uploads and database backups are excluded from Git and must be supplied separately when moving the project. Development and test environments seed demonstration accounts by default; production does so only with `DEMO_MODE=true` or `SEED_DEMO=true`. The login form does not display demo credentials.
+The frontend is built before the development server starts. For production, run `npm run build`, then `npm start`. The `.env` file, PostgreSQL data, user uploads and database backups are excluded from Git and must be supplied separately when moving the project.
+
+### Production database safeguards
+
+Keep NODE_ENV=production and leave DEMO_MODE, SEED_DEMO and RESTORE_DEMO_DIRECTORS unset or false on the VPS. The profile initializer in server/db.js is skipped in production by default. If enabled, its restore option can delete existing director accounts. Use fixture data only in isolated databases. Source fixtures do not establish which records exist on the VPS.
 
 ## 5. Migrations
 
@@ -179,7 +183,7 @@ CI is configured in `.github/workflows/ci.yml`.
 
 ## 8. Deployment
 
-The production VPS uses Ubuntu 24.04, Node.js 22, PostgreSQL, nginx and the `gravitacia.service` systemd unit. Render remains a temporary test environment.
+The production VPS uses Ubuntu 24.04, Node.js 22, PostgreSQL, nginx and the `gravitacia.service` systemd unit.
 
 ### Automatic production deployment
 
@@ -241,7 +245,7 @@ Profile photos are currently written to:
 public/uploads/
 ```
 
-Render and other temporary/ephemeral environments are suitable for testing only while uploads remain on local disk. For permanent production, move uploads to object storage such as S3, Cloudflare R2, Supabase Storage, or another persistent storage provider before accepting real user content.
+On the live VPS, public/uploads points to /srv/gravitacia/shared/uploads across releases.
 
 Back up:
 
@@ -361,3 +365,33 @@ Migration 024 adds limits and chosen passwords. Migration 025 adds email verific
 The account and its password hash are saved in a transaction. SMTP runs after commit. The confirmation email for an application with a chosen password includes the login URL and email address. Retrying that email preserves the password. For older applications, a retry generates a fresh password for the same account. The application API stores and returns no plaintext passwords.
 
 E2E tests capture credential emails in a temporary local mailbox via the test-server preload. They do not contact real SMTP or expose a test-mail endpoint. The mailbox is removed after the run.
+
+## Daily backups
+
+On AdminVPS, gravitacia-daily-backup.timer runs at 03:00 Europe/Moscow. The service runs as gravitacia. Each UTC timestamp directory in /srv/gravitacia/daily-backups contains database.dump, uploads.tar.gz and SHA256SUMS. It checks pg_restore output, tar and gzip readability and checksums before publishing. It removes daily sets older than 14 days only after success. Deployment backups in /srv/gravitacia/backups are separate.
+
+Check systemctl list-timers gravitacia-daily-backup.timer and systemctl show gravitacia-daily-backup.service -p Result -p ExecMainStatus. Verify sha256sum -c SHA256SUMS in the chosen directory. Rehearse restoration on an isolated database and separate filesystem. Never restore over live data during a test.
+
+## Внешний ИИ · локальная версия P1 от 14.12.2026
+
+До установки версии с переключателем переменная не действует. В новой версии отсутствие EXTERNAL_AI_ENABLED или любое значение кроме точной строки true отключает отправку во внешний ИИ. Значение по умолчанию в .env.example — false. После изменения серверного окружения требуется перезапуск всех процессов приложения и заданий. Уже отправленные запросы не отзываются. Ключи сами по себе не включают обработку. Не выставлять true для пилота до согласования B6.
+
+Проверить на изолированной базе через test/api.test.js и test/ai-privacy.test.js. При выключенном режиме чат, AI-поиск, генерация плана и массовое индексирование возвращают 403, фоновое индексирование пропускается, каталог и история доступны. Скрипт scripts/check-ai-privacy.js без параметров использует имитацию. Для --live потребуется явное разрешение через переменную в отдельном тестовом процессе, при этом расходуется бюджет. Не менять ради теста параметры рабочего сервера.
+
+## P1.4 и P1.6 · локальные изменения 14.12.2026
+
+Для рассылок мероприятий WebSocket использует новый тип сообщения Redis audience со списком ID в служебной части. Обновлять экземпляры согласованно. В смешанной версии старые процессы не обработают новый тип, а новые по-прежнему принимают прежний broadcast. До выпуска на нескольких экземплярах проверить доставку между ними на изолированной площадке.
+
+После обновления проверить активную версию sw.js. На двух тестовых устройствах проверить получение объявления о событии, имя организатора и переход к событию. С третьей учётной записи оформить запись. Пуш с именем участника должен прийти другим одобренным директорам с подпиской, в том числе не записанным на событие. Инициатор пуш не получает. Проверить настройки показа на экране блокировки. Для связи в интерфейсе используется запрос телефона. Личных сообщений между директорами в интерфейсе нет. При выходе проверить отвязку подписки и вход под другим аккаунтом. Уже доставленные уведомления сохраняются на устройстве по правилам ОС.
+
+Журнал приложения теперь содержит шаблоны маршрутов. Для статики и неизвестных адресов выводится [static or unmatched]. В общих логах исключены подробности исключений. Для диагностики использовать событие, время, метод, статус и технический код. Перед выпуском отдельно проверить настройки прокси, служебные скрипты и хранение прошлых журналов.
+
+## 14.12.2026 · локальные изменения после 15a3729, миграция 027
+
+Для отправки в Яндекс одного EXTERNAL_AI_ENABLED=true недостаточно. По умолчанию все функции закрыты. До отдельной приёмки B6 оставить EXTERNAL_AI_ENABLED=false. Перед выпуском проверить миграцию 027 на изолированном PostgreSQL. Миграция не переносит согласия из анкеты. Откат с удалением таблицы приведёт к потере записей о разрешениях и отзывах.
+
+После согласования для одних только советов используется EXTERNAL_AI_FEATURES=advice. Другие функции задаются через запятую. search требует также index для обработки разрешённых профилей, plan включает генерацию плана развития. После изменений перезапустить все процессы.
+
+AI_POLICY_VERSION должна совпадать с утверждённой версией условий. Для каждой цели у участника должна быть действующая запись ai_permissions с подтверждением evidence_ref. Не создавать разрешения автоматически. Процедуру подтверждения ещё нужно согласовать. Тестовые записи допустимы только в изолированной учебной базе.
+
+DELETE /api/ai/permissions/:purpose отзывает разрешения текущего пользователя на выбранную цель, даже когда ИИ выключен. Для index удаляется также запись из director_ai_profiles. Остальные цели и уже сохранённые разговоры сохраняются. Новую отправку после отзыва проверить на тестовых данных.

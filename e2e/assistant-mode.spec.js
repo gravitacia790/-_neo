@@ -1,6 +1,28 @@
 const { test, expect } = require('@playwright/test');
 const { registerDirector } = require('./helpers/registration');
 
+test('advice alone needs no mode selector and still sends in one click', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await registerDirector(page);
+  await page.route('**/api/ai/conversations', (route) =>
+    route.fulfill({ json: { conversations: [], adviceOnly: true } })
+  );
+  const modes = [];
+  await page.route('**/api/ai/chat', (route) => {
+    modes.push(route.request().postDataJSON().mode);
+    return route.fulfill({ json: { message: { content: 'Совет готов' }, matches: [] } });
+  });
+  await page.locator('#directorSegments [data-segment="ai"]').click();
+  const messages = page.locator('#aiAssistantMessages');
+  await expect(messages).toContainText('Опишите ситуацию');
+  await expect(messages).not.toContainText('найти коллегу');
+  await expect(page.locator('.ai-modes')).toBeHidden();
+  await page.locator('#aiAssistantInput').fill('Составь план совещания');
+  await page.locator('#aiAssistantForm button').click();
+  await expect(messages).toContainText('Совет готов');
+  expect(modes).toEqual(['advice']);
+});
+
 test('assistant sends the selected mode on a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await registerDirector(page);
@@ -18,6 +40,9 @@ test('assistant sends the selected mode on a phone', async ({ page }) => {
   await input.fill('Не ищи коллег, просто составь план');
   await send.click();
   await expect(page.locator('#aiAssistantMessages')).toContainText('Совет готов');
+  expect(modes).toEqual(['advice']);
+  await expect(page.getByRole('button', { name: /что отправляется в яндекс/i })).toHaveCount(0);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
   await page.getByRole('radio', { name: 'Найти коллегу' }).check();
   await input.fill('Кто?');
   await send.click();

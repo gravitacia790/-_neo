@@ -94,11 +94,14 @@ function appendMessage(container, role, content, matches) {
 }
 
 function renderWelcome(container) {
+  var welcome = container.closest('.ai-assistant-panel').querySelector('.ai-modes').hidden
+    ? 'Опишите ситуацию в школе — помогу разобраться и составить план действий.'
+    : 'Опишите ситуацию в школе — помогу разобраться, составить план действий или найти коллегу с похожим опытом.';
   setHtml(
     container,
     html`<div class="ai-assistant-message ai-assistant-message--assistant">
       <div class="ai-assistant-message__label">Ассистент</div>
-      <div class="ai-assistant-message__body">Опишите ситуацию в школе — помогу разобраться, составить план действий или найти коллегу с похожим опытом.</div>
+      <div class="ai-assistant-message__body">${welcome}</div>
     </div>`
   );
 }
@@ -141,7 +144,7 @@ export function renderAiAssistant(container) {
         </div>
       </div>
     </div>
-    <div class="ai-assistant-intro ai-modes" role="radiogroup" aria-label="Режим ассистента">
+    <div class="ai-assistant-intro ai-modes" role="radiogroup" aria-label="Режим ассистента" hidden>
       <label><input type="radio" name="aiMode" value="advice" checked> Получить совет</label>
       <label><input type="radio" name="aiMode" value="search"> Найти коллегу</label>
     </div>
@@ -154,6 +157,7 @@ export function renderAiAssistant(container) {
 
   var messages = panel.querySelector('#aiAssistantMessages');
   var form = panel.querySelector('#aiAssistantForm');
+  var modeGroup = panel.querySelector('.ai-modes');
   var input = panel.querySelector('#aiAssistantInput');
   var submit = form.querySelector('button[type="submit"]');
   var select = panel.querySelector('#aiAssistantConversation');
@@ -176,6 +180,7 @@ export function renderAiAssistant(container) {
     try {
       var data = await API.getAiConversations();
       if (!current()) return;
+      if (openLatest) modeGroup.hidden = data.adviceOnly === true;
       var list = data.conversations || [];
       var id = openLatest ? list[0]?.id : select.value;
       select.replaceChildren(new Option('Новый разговор', ''));
@@ -188,6 +193,7 @@ export function renderAiAssistant(container) {
         renderWelcome(messages);
       }
       if (openLatest && select.value) await loadConversation(panel, select.value, renderId);
+      else if (openLatest) renderWelcome(messages);
     } catch (error) {
       if (!current()) return;
       if (openLatest) {
@@ -239,7 +245,6 @@ export function renderAiAssistant(container) {
     });
   });
   input.addEventListener('input', function () { input.setCustomValidity(''); });
-  renderWelcome(messages);
   busy(true);
   refreshHistory(true).finally(function () { busy(false); });
 

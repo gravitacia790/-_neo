@@ -1028,6 +1028,7 @@ describe('Registration contact privacy', () => {
 });
 
 describe('AI search', () => {
+  beforeAll(async () => createRequire(import.meta.url)('./helpers/ai-permissions.cjs').permitFixtures(db));
   it('keeps local search and history available with external AI disabled', async () => {
     vi.stubEnv('EXTERNAL_AI_ENABLED', 'false');
     vi.stubEnv('YANDEX_API_KEY', 'fixture');

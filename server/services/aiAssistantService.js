@@ -2,7 +2,8 @@ const { protectQuestion, redact, safeContext } = require('./aiPrivacy');
 const { db } = require('../db');
 const { searchDirectors } = require('./aiSearchService');
 const logger = require('../logger');
-const { assertExternalAiEnabled, getAiClient, getOutputText } = require('./aiClient');
+const { requirePermission, assertExternalAiEnabled } = require('./aiAccess');
+const { getAiClient, getOutputText } = require('./aiClient');
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_HISTORY = 12;
@@ -11,8 +12,9 @@ function normalizeText(value) {
   return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
-async function requestAnswer(prompt) {
-  const client = getAiClient('AI-ассистент');
+async function requestAnswer(prompt, userId) {
+  const client = getAiClient('AI-ассистент', 'advice');
+  await requirePermission(userId, 'advice');
   let response;
   try {
     response = await client.request('responses', { model: client.answerModel, input: prompt, max_output_tokens: 700 }, 25000);
@@ -159,7 +161,8 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
     error.status = 400;
     throw error;
   }
-  assertExternalAiEnabled();
+  await requirePermission(user.id, mode);
+  if (mode === 'search') assertExternalAiEnabled('index');
   const protectedMessage = mode === 'advice' ? protectQuestion(message) : { input: redact(message) };
   let conversation = await getConversation(user.id, conversationId);
   if (conversationId && !conversation) {
@@ -192,7 +195,8 @@ async function sendMessage(user, conversationId, content, mode = 'advice') {
       answer = matches.length
         ? 'В профилях есть опыт по вашему запросу. Ниже можно посмотреть подробности и связаться с коллегами.'
         : 'В профилях не удалось подтвердить такой опыт. Попробуйте уточнить задачу.';
-    } catch {
+    } catch (error) {
+      if (error.status === 403) throw error;
       logger.warn('ai.assistant_search_failed');
       searchStatus = 'unavailable';
       answer = 'Поиск сейчас недоступен. Попробуйте позже или откройте каталог «Все».';
@@ -247,11 +251,12 @@ async function getAdvice(user, conversation, questionId, message) {
     'Ты персональный AI-ассистент директора школы.',
     'Метки в квадратных скобках сохраняй без изменений. Не пытайся определить личность.',
     'Отвечай на русском языке, спокойно, практично и без выдуманных фактов.',
-    'Работай как наставник: не ограничивайся коротким советом, а помогай директору понять логику решения и развивать управленческие навыки.',
-    'Если контекста достаточно, не проси повторно описать ситуацию — дай рабочий ответ и укажи, какие детали можно уточнить для следующего шага.',
-    'Строй ответ так: кратко объясни суть ситуации; предложи последовательный план действий; поясни, почему эти шаги важны; при необходимости дай готовую формулировку для разговора, письма или документа; назови риски и критерии результата.',
-    'Пиши достаточно развёрнуто для обучения, но используй понятные заголовки и списки, чтобы ответ было удобно читать с телефона.',
-    'В конце предложи один осмысленный следующий шаг или вопрос, который поможет двигаться дальше.',
+    'Работай как наставник. В консультациях помогай директору понять логику решения и развивать управленческие навыки.',
+    'Если контекста достаточно, не проси повторно описать ситуацию.',
+    'Если просят текст, письмо, приглашение или короткий ответ, верни только запрошенный результат и точно соблюдай объём. Без анализа, плана, заголовков и советов.',
+    'Только для развёрнутой консультации строй ответ так: кратко объясни суть ситуации; предложи последовательный план действий; поясни, почему эти шаги важны; при необходимости дай готовую формулировку для разговора, письма или документа; назови риски и критерии результата.',
+    'Для развёрнутой консультации пиши достаточно подробно, но используй понятные заголовки и списки, чтобы ответ было удобно читать с телефона.',
+    'Только в конце развёрнутой консультации предложи один осмысленный следующий шаг или вопрос, который поможет двигаться дальше.',
     'Не принимай кадровые решения самостоятельно и не выдавай предположения за факты.',
     'Поиск по каталогу не выполнялся. Не предлагай конкретных участников сообщества.',
     '\nКонтекст директора и школы:\n' + (schoolContext || 'Контекст школы пока не заполнен.'),
@@ -260,7 +265,7 @@ async function getAdvice(user, conversation, questionId, message) {
     '\nОтветь на последнее сообщение директора:\n' + message,
   ].join('\n');
 
-  const data = await requestAnswer(prompt);
+  const data = await requestAnswer(prompt, user.id);
   return getOutputText(data) || 'Не удалось получить ответ. Попробуйте сформулировать ситуацию иначе.';
 }
 
