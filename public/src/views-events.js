@@ -2,7 +2,7 @@ export function renderEventsView() {
   var el = document.getElementById('events');
   if (!el) return;
   el.innerHTML =
-    '<h2 class="tab-title">Обмен опытом: мероприятия</h2>' +
+    '<h2 class="tab-title">Обмен опытом: мероприятия</h2><p class="eng-note">Администратор видит, кто открывал раздел, какие карточки появлялись на экране и на какие ссылки и кнопки нажимали.</p>' +
     '<div class="create-event-card">' +
     '<h3 class="section-label">Опубликовать мероприятие</h3>' +
     '<div class="form-group"><label class="form-label">Название</label><input type="text" id="eventTitle" placeholder="Мастер-класс по цифровизации"></div>' +

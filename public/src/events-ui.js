@@ -41,7 +41,7 @@ export function buildEventCardHtml(ev, meId) {
   var materials =
     ev.materials && ev.materials.length
       ? html`<div class="event-materials"><strong>Материалы после семинара:</strong>${ev.materials.map(function (m) {
-          return html`<a href="${m.url}" target="_blank" rel="noopener"><span class="material-type-badge">${getMaterialTypeLabel(
+          return html`<a data-publication="m:${m.id}" href="${m.url}" target="_blank" rel="noopener"><span class="material-type-badge">${getMaterialTypeLabel(
             m.materialType
           )}</span>${m.title}${m.description ? html`<small>${m.description}</small>` : ''}</a>`;
         })}</div>`
@@ -55,7 +55,7 @@ export function buildEventCardHtml(ev, meId) {
     actions.push(html`<button data-action="del" data-id="${ev.id}" style="background:#ff4757;">🗑 Удалить</button>`);
   }
 
-  return html`<div class="event-card${isFull ? ' is-full' : ''}" data-id="${ev.id}">
+  return html`<div class="event-card${isFull ? ' is-full' : ''}" data-id="${ev.id}" data-publication="e:${ev.id}">
     <h3>${ev.title}</h3>
     <div class="date">📅 ${ev.date}</div>
     <p>${ev.description}</p>

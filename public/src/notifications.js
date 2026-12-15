@@ -59,7 +59,10 @@ export var NOTIF = (function () {
     }
     var href = '';
     var linkLabel = '';
-    if (n.type === 'event_created' || n.type === 'event_registered') {
+    if (n.type === 'admin_announcement' && n.entity_id) {
+      href = '#announcement/' + n.entity_id;
+      linkLabel = 'Открыть публикацию';
+    } else if (n.type === 'event_created' || n.type === 'event_registered') {
       if (!n.entity_id) {
         href = '#events';
         linkLabel = 'Открыть мероприятия';

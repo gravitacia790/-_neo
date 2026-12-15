@@ -1,3 +1,4 @@
+import { observePublications } from './publication-tracking.js';
 import { renderAdminPanel } from './admin/main.js';
 import { API } from './api.js';
 import { renderDirectors } from './directors.js';
@@ -231,7 +232,10 @@ export function initTabs(options) {
     if (activeTabId === tabId) {
       closeMoreMenus();
       if (tabId === 'directors' && opts.scrollToTop) scrollDirectorsToTop();
-      if (opts.forceRender) renderTabContent(tabId);
+      if (opts.forceRender) {
+        renderTabContent(tabId);
+        observePublications(tabId, opts);
+      }
       return;
     }
     if (trackHistory && activeTabId) pushHistory(activeTabId);
@@ -263,6 +267,7 @@ export function initTabs(options) {
     closeMoreMenus();
 
     renderTabContent(tabId);
+    observePublications(tabId, opts);
 
     document.getElementById('mainContent').scrollTop = scrollMemory[tabId] || 0;
   }

@@ -845,6 +845,11 @@ describe('Events', () => {
     const cancel = await apiDelete('/api/events/' + eventId + '/registrations/' + registration.id).set('Authorization', `Bearer ${token}`);
     expect(cancel.status).toBe(200);
     expect(cancel.body.ok).toBe(true);
+    const summary = await apiGet('/api/admin/engagement?section=events').set('Authorization', 'Bearer ' + adminToken).expect(200);
+    const metrics = summary.body.publications.find(p => p.key === 'e:' + eventId).metrics;
+    expect(metrics.book).toEqual({ users: 1, total: 1 });
+    expect(metrics.cancel).toEqual({ users: 1, total: 1 });
+    expect(metrics.active).toBeUndefined();
   });
 
   it('PUT /api/events/:id — редактирует и скрывает архивное мероприятие', async () => {
@@ -1475,6 +1480,61 @@ describe('Admin', () => {
     const ov = await apiGet('/api/admin/overview').set('Authorization', `Bearer ${adminToken}`);
     const dirRow = ov.body.overview.tabViews.find((t) => t.tab === 'directors');
     expect(dirRow && dirRow.views).toBeGreaterThan(0);
+  });
+
+  it('engagement separates directors, repeats, campaigns, old dates and archived publications', async () => {
+    const admin = 'Bearer ' + await loginAdmin();
+    const director = 'Bearer ' + token;
+    const report = (query = {}) => apiGet('/api/admin/engagement').query(query).set('Authorization', admin);
+    const track = (hits, auth = director) => apiPost('/api/analytics/publications').set('Authorization', auth).send(hits);
+    await apiGet('/api/admin/engagement').set('Authorization', director).expect(403);
+    await report({ from: '2026-02-30' }).expect(400);
+    const payload = { title: 'Статья', description: 'Учебный материал', url: '', category: 'expert' };
+    const created = await apiPost('/api/admin/materials').set('Authorization', admin).send(payload).expect(200);
+    const id = created.body.material.id;
+    const key = 'm:' + id;
+    const hit = { key, section: 'expert', action: 'view' };
+    await track([{ ...hit, action: 'book' }]).expect(400);
+    await track([{ ...hit, action: 'link' }]).expect(400);
+    await track([hit], admin).expect(200);
+    const send = () => apiPost('/api/admin/announcements').set('Authorization', admin)
+      .send({ publication: key, title: 'Новая статья', message: 'Открыть', audience: 'directors' }).expect(200);
+    const first = (await send()).body.announcementId;
+    const campaign = (await send()).body.announcementId;
+    const target = '/api/analytics/announcements/' + campaign;
+    await apiGet(target).set('Authorization', admin).expect(404);
+    expect((await apiGet(target).set('Authorization', director).expect(200)).body.key).toBe(key);
+    await track([hit, hit, { ...hit, action: 'expand' }, { ...hit, action: 'notice', announcement: Number(campaign) }]).expect(200);
+    await apiPut('/api/admin/materials/' + id).set('Authorization', admin).send({ ...payload, title: 'Правка' }).expect(200);
+    const stats = (await report({ section: 'expert' }).expect(200)).body.publications.find(x => x.key === key);
+    expect(stats.title).toBe('Правка');
+    expect(stats.metrics.view).toEqual({ users: 1, total: 2 });
+    expect(stats.metrics.expand.users).toBe(1);
+    expect((await report({ campaign: first }).expect(200)).body.publications[0].metrics.notice).toBeUndefined();
+    expect((await report({ campaign }).expect(200)).body.publications[0].metrics.notice.users).toBe(1);
+    const names = (await report({ campaign, key, metric: 'view' }).expect(200)).body.people;
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatchObject({ total: 2, name: expect.any(String), first: expect.any(String) });
+    expect((await report({ to: '2020-01-01' }).expect(200)).body.publications).toHaveLength(0);
+    await apiDelete('/api/admin/materials/' + id).set('Authorization', admin).expect(200);
+    await apiGet(target).set('Authorization', director).expect(404);
+    expect((await report().expect(200)).body.publications.find(x => x.key === key).active).toBe(false);
+  });
+
+  it('counts a director once across two placements of the same material', async () => {
+    const admin = 'Bearer ' + await loginAdmin();
+    const event = await apiPost('/api/events').set('Authorization', admin)
+      .send({ title: 'Test placement', date: '2027-01-01', description: 'Test' }).expect(200);
+    const material = await apiPost('/api/admin/materials').set('Authorization', admin)
+      .send({ title: 'Материал', category: 'gl', eventId: String(event.body.event.id), url: 'https://example.test/' }).expect(200);
+    const key = 'm:' + material.body.material.id;
+    await apiPost('/api/analytics/publications').set('Authorization', 'Bearer ' + token)
+      .send(['gl','events'].map(section => ({ key, section, action: 'view' }))).expect(200);
+    for (const section of ['', 'gl', 'events']) {
+      const response = await apiGet('/api/admin/engagement' + (section ? '?section=' + section : '')).set('Authorization', admin).expect(200);
+      const item = response.body.publications.find(p => p.key === key);
+      expect(item.metrics.view).toEqual({ users: 1, total: section ? 1 : 2 });
+    }
   });
 
   it('last_seen_at обновляется при обращении к защищённому маршруту', async () => {

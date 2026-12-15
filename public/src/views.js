@@ -3,7 +3,6 @@ import { MAX_LINK } from './profile-max.js';
 import { addSkill, addStrength } from './profile-ui.js';
 import { renderDirectorsView } from './views-directors.js';
 import { renderEventsView } from './views-events.js';
-import { renderExpertView } from './views-expert.js';
 import { renderProfileView } from './views-profile.js';
 import { renderSchoolView } from './views-school.js';
 export function renderStaticViews() {
@@ -11,7 +10,6 @@ export function renderStaticViews() {
   renderSchoolView();
   renderEventsView();
   renderDirectorsView();
-  renderExpertView();
 }
 
 export function initStaticViewBindings() {

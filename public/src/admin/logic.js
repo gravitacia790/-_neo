@@ -28,6 +28,7 @@ export function getEventStatusLabel(value) {
 }
 
 export function getMaterialCategoryLabel(value) {
+  if (value === 'expert') return 'Эксперт';
   if (value === 'gl') return 'Гравитация лидерства';
   if (value === 'internship') return 'Стажировка';
   if (value === 'calendar') return 'Календарь';
@@ -212,7 +213,7 @@ export function bindAdminActions(container, data) {
     btn.addEventListener('click', function () {
       confirmDialog({
         title: 'Удалить материал?',
-        message: 'Материал исчезнет из пользовательских разделов и админки.',
+        message: 'Материал исчезнет из разделов. В аналитике сохранятся его название и история действий.',
         confirmText: 'Удалить',
       }).then(function (confirmed) {
         if (!confirmed) return;
@@ -288,6 +289,7 @@ export function bindAdminActions(container, data) {
         title: document.getElementById('announcementTitle').value.trim(),
         message: document.getElementById('announcementMessage').value.trim(),
         audience: document.getElementById('announcementAudience').value,
+        publication: document.getElementById('announcementPublication').value || undefined,
       };
       sendAnnouncementBtn.disabled = true;
       API.sendAdminAnnouncement(payload)

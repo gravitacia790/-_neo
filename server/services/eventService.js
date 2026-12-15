@@ -226,7 +226,17 @@ async function cancelEventRegistration(user, eventId, registrationId) {
   if (!row) return { error: 'Регистрация не найдена', status: 404 };
   const canCancel = user.role === 'admin' || row.creator_id === user.id || row.registered_by === user.id;
   if (!canCancel) return { error: 'Недостаточно прав для отмены регистрации', status: 403 };
-  await db.prepare('DELETE FROM event_registrations WHERE id = ?').run(row.id);
+  const cancelled = await db.transaction(async (trx) => {
+    const booking = await trx.prepare(
+      'DELETE FROM event_registrations WHERE id = ? RETURNING id, event_id, registered_by, registered_at'
+    ).get(row.id);
+    if (!booking) return false;
+    await trx.prepare(
+      'INSERT INTO cancelled_bookings (registration_id, event_id, registered_by, registered_at) VALUES (?, ?, ?, ?)'
+    ).run(booking.id, booking.event_id, booking.registered_by, booking.registered_at);
+    return true;
+  })();
+  if (!cancelled) return { error: 'Регистрация не найдена', status: 404 };
   await addActivity(user.id, 'cancel_participation', `Отменил регистрацию ${row.employee_name} на "${row.title}"`, 0);
   return { ok: true };
 }

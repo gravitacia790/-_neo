@@ -5,24 +5,34 @@ const authRequired = require('../middleware/authRequired');
 const adminRequired = require('../middleware/adminRequired');
 const { safe } = require('../middleware/safe');
 const { sendPushToMany } = require('../push');
-const { insertNotificationsForUsers, notifyUser } = require('../ws');
+const { notifyUser } = require('../ws');
 const registration = require('../services/registrationService');
 
+const { keySchema, destination } = require('../services/publications');
+const { engagementReport } = require('../services/engagement');
 const router = express.Router();
 
 router.use(authRequired, adminRequired);
+router.get('/engagement', safe('admin')(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const report = await engagementReport(req.query);
+  if (!report) return res.status(400).json({ error: 'Проверьте период и выбранную рассылку' });
+  res.json(report);
+}));
 
 const materialSchema = z.object({
   title: z.string().min(1).max(300),
   description: z.string().max(2000).optional().default(''),
-  url: z.string().url().max(2000),
-  category: z.enum(['gl', 'internship', 'calendar', 'general']).optional().default('gl'),
+  url: z.union([z.string().url().max(2000).regex(/^https?:\/\//i), z.literal('')]).default(''),
+  category: z.enum(['gl', 'expert', 'internship', 'calendar', 'general']).optional().default('gl'),
   materialType: z.enum(['presentation', 'recording', 'document', 'link', 'registration']).optional().default('link'),
   eventId: z.string().max(120).optional().default(''),
   published: z.boolean().optional().default(true),
-}).refine((item) => item.materialType !== 'registration' || /^https:\/\//i.test(item.url));
+}).refine(item => !!item.url || (item.category === 'expert' && item.materialType === 'link' && !item.eventId && !!item.description.trim()))
+  .refine((item) => item.materialType !== 'registration' || /^https:\/\//i.test(item.url));
 
 const announcementSchema = z.object({
+  publication: keySchema.optional(),
   title: z.string().min(1).max(200),
   message: z.string().min(1).max(2000),
   audience: z.string().min(1).max(120).optional().default('all'),
@@ -432,6 +442,7 @@ router.get(
         SELECT m.*, u.name AS created_by_name
         FROM seminar_materials m
         LEFT JOIN users u ON u.id = m.created_by
+        WHERE m.archived_at IS NULL
         ORDER BY m.created_at DESC
         `
       )
@@ -506,7 +517,7 @@ router.put(
       .prepare(
         `UPDATE seminar_materials
          SET title = ?, description = ?, url = ?, category = ?, material_type = ?, event_id = ?, published = ?, updated_at = NOW()
-         WHERE id = ?`
+         WHERE id = ? AND archived_at IS NULL`
       )
       .run(data.title, data.description, data.url, data.category, data.materialType, data.eventId || null, data.published ? 1 : 0, id);
     if (!result.rowCount) return res.status(404).json({ error: 'Материал не найден' });
@@ -527,7 +538,7 @@ router.delete(
   safe('admin')(async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Некорректный ID материала' });
-    await db.prepare('DELETE FROM seminar_materials WHERE id = ?').run(id);
+    await db.prepare('UPDATE seminar_materials SET published=0, archived_at=NOW() WHERE id = ?').run(id);
     res.json({ ok: true });
   })
 );
@@ -541,14 +552,24 @@ router.post(
     const recipients = await getAnnouncementRecipients(data.audience);
     const recipientIds = Array.from(new Set(recipients.map((r) => r.id).filter(Boolean)));
 
-    const info = await db
-      .prepare(
-        `INSERT INTO announcements (title, message, audience, recipient_count, created_by, sent_at)
-         VALUES (?, ?, ?, ?, ?, NOW()) RETURNING id`
-      )
-      .run(data.title, data.message, data.audience, recipientIds.length, req.user.id);
-
-    await insertNotificationsForUsers(recipientIds, 'admin_announcement', data.title, data.message);
+    const info = await db.transaction(async (tx) => {
+      if (data.publication && !await destination(data.publication, tx)) return null;
+      const result = await tx.prepare(
+        'INSERT INTO announcements (title,message,audience,recipient_count,created_by,sent_at,publication_key) VALUES (?,?,?,?,?,NOW(),?) RETURNING id'
+      ).run(data.title, data.message, data.audience, recipientIds.length, req.user.id, data.publication || null);
+      if (recipientIds.length) {
+        const holders = recipientIds.map(() => '?').join(',');
+        const link = data.publication ? result.lastInsertRowid : null;
+        if (link) await tx.prepare(
+          'INSERT INTO publication_audience (announcement_id,user_id) SELECT CAST(? AS BIGINT),id FROM users WHERE id IN (' + holders + ')'
+        ).run(link, ...recipientIds);
+        await tx.prepare(
+          "INSERT INTO notifications (user_id,type,title,message,entity_id) SELECT id,'admin_announcement',?,?,CAST(? AS BIGINT) FROM users WHERE id IN (" + holders + ')'
+        ).run(data.title, data.message, link, ...recipientIds);
+      }
+      return result;
+    })();
+    if (!info) return res.status(400).json({ error: 'Публикация недоступна' });
     for (const userId of recipientIds) {
       notifyUser(userId, 'admin_announcement', {
         announcementId: info.lastInsertRowid,
@@ -561,7 +582,7 @@ router.post(
       type: 'admin_announcement',
       title: data.title,
       body: data.message,
-      url: '/',
+      url: data.publication ? '/#announcement/' + info.lastInsertRowid : '/',
       tag: `admin_announcement:${info.lastInsertRowid}`,
     });
 

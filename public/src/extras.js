@@ -41,7 +41,7 @@ import { html as h } from './html.js';
             : '';
           return h`<div class="new-section-card extra-card" data-id="${event.id}"><h3>${event.title}</h3><p>📅 ${event.date}</p><p>${event.description}</p><button class="save-btn extra-reg-btn" data-action="reg" data-id="${event.id}" data-title="${event.title}">📝 Зарегистрироваться</button>${regList}</div>`;
         });
-        container.innerHTML = h`<h2 class="tab-title">${titleMap[category]}</h2>${cards}${buildMaterialsHtml(materials)}`;
+        container.innerHTML = h`<h2 class="tab-title">${titleMap[category]}</h2>${category === 'gl' ? h`<p class="eng-note">Администратор видит, кто открывал раздел, какие карточки появлялись на экране и на какие ссылки и кнопки нажимали.</p>` : ''}${cards}${buildMaterialsHtml(materials)}`;
         bindMaterialFiltersForContainer(container);
         container.querySelectorAll('[data-action="reg"]').forEach(function (btn) {
           btn.addEventListener('click', function () {
@@ -95,7 +95,7 @@ import { html as h } from './html.js';
     var eventSection = events.length ? h`<section class="materials-section">
       <h3 class="section-label">События</h3>
       ${events.map(function (event) {
-        return h`<article class="material-card external-event">
+        return h`<article class="material-card external-event" data-publication="m:${event.id}">
           <h4>${event.title}</h4>
           ${event.description ? h`<span>${event.description}</span>` : ''}
           <a class="save-btn material-registration" href="${event.url}" target="_blank" rel="noopener noreferrer">Зарегистрироваться<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
@@ -107,7 +107,7 @@ import { html as h } from './html.js';
     return h`${eventSection}<div class="materials-section"><div class="section-label">Материалы семинаров</div><div class="material-filter-row"><button class="material-filter-btn active" data-material-filter="">Все</button>${types.map(function (type) {
       return h`<button class="material-filter-btn" data-material-filter="${type}">${getMaterialTypeLabel(type)}</button>`;
     })}</div>${materials.map(function (m) {
-      return h`<a class="material-card" data-material-type="${m.materialType || 'link'}" href="${m.url}" target="_blank" rel="noopener"><small class="material-type-badge">${getMaterialTypeLabel(
+      return h`<a class="material-card" data-publication="m:${m.id}" data-material-type="${m.materialType || 'link'}" href="${m.url}" target="_blank" rel="noopener"><small class="material-type-badge">${getMaterialTypeLabel(
         m.materialType
       )}</small><strong>${m.title}</strong>${m.description ? h`<span>${m.description}</span>` : ''}</a>`;
     })}</div>`;
@@ -252,12 +252,12 @@ import { html as h } from './html.js';
                 : '';
               var mats = ev.materials && ev.materials.length
                 ? h`<div class="event-materials cal-detail-materials"><strong>Материалы:</strong>${ev.materials.map(function (m) {
-                    return h`<a href="${m.url}" target="_blank" rel="noopener"><span class="material-type-badge">${getMaterialTypeLabel(
+                    return h`<a data-publication="m:${m.id}" href="${m.url}" target="_blank" rel="noopener"><span class="material-type-badge">${getMaterialTypeLabel(
                       m.materialType
                     )}</span>${m.title}${m.description ? h`<small>${m.description}</small>` : ''}</a>`;
                   })}</div>`
                 : '';
-              return h`<div class="cal-detail-card"><div class="cal-detail-title">${ev.title}</div><div class="cal-detail-date">📅 ${ev.dateStr}</div>${creator}<div class="cal-detail-desc">${ev.desc}</div>${mats}<div class="cal-detail-count">👥 Записалось: ${count}${capacity}</div>${
+              return h`<div class="cal-detail-card" ${ev.source === 'published' ? h`data-publication="e:${ev.id}"` : ''}><div class="cal-detail-title">${ev.title}</div><div class="cal-detail-date">📅 ${ev.dateStr}</div>${creator}<div class="cal-detail-desc">${ev.desc}</div>${mats}<div class="cal-detail-count">👥 Записалось: ${count}${capacity}</div>${
                 isFull
                   ? h`<button class="save-btn cal-detail-btn" disabled>Регистрация закрыта</button>`
                   : h`<button class="save-btn cal-register-btn cal-detail-btn" data-source="${ev.source}" data-id="${ev.id}" data-title="${ev.title}">📝 Зарегистрироваться</button>`

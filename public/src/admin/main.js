@@ -1,3 +1,4 @@
+import { bindEngagement } from './engagement.js';
 import { bindAdminActions } from './logic.js';
 import { bindAdminTabs, buildAdminTabs, getAdminSectionRegistry } from './ui.js';
 import { API } from '../api.js';
@@ -46,6 +47,7 @@ export function renderAdminPanel() {
 
       container.innerHTML = html;
       bindAdminTabs(container);
+      bindEngagement(container);
       bindAdminActions(container, {
         applications: applications,
         registrations: registrations,

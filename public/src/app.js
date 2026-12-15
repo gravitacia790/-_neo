@@ -9,7 +9,7 @@ import { loadUserDataIntoForms } from './profile-loader.js';
 import { initPushClient } from './push-client.js';
 import { SHELLDOM } from './shell-dom.js';
 import { initTabs, switchAppTab } from './tabs.js';
-import { isAdmin } from './utils.js';
+import { isAdmin, notify } from './utils.js';
 import { initStaticViewBindings, renderStaticViews } from './views.js';
 import { WS } from './ws.js';
 import { scrollDirectorsToTop, syncDirectorsScrollButton } from './directors-scroll.js';
@@ -118,7 +118,16 @@ export function showMainApp(options) {
 export function openNotificationDestination() {
   if (!API.isAuthed() || document.getElementById('app').getAttribute('data-app-state') !== 'app') return;
   var eventLink = location.hash.match(/^#events\/([1-9]\d*)(\/register)?$/);
-  if (location.hash === '#notifications') NOTIF.openDropdown();
+  const campaign = location.hash.match(/^#announcement\/([1-9]\d{0,14})$/);
+  if (campaign) {
+    NOTIF.closeDropdown();
+    API.announcementTarget(campaign[1]).then(target => {
+      if (target.eventId) queueEventDestination(target.eventId, false);
+      switchAppTab(target.section, {
+        forceRender: true, publication: target.key, announcement: Number(campaign[1])
+      });
+    }).catch(() => notify('Публикация недоступна.'));
+  } else if (location.hash === '#notifications') NOTIF.openDropdown();
   else if (location.hash === '#events' || eventLink) {
     NOTIF.closeDropdown();
     if (eventLink && Number.isSafeInteger(Number(eventLink[1]))) queueEventDestination(eventLink[1], !!eventLink[2]);

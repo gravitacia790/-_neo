@@ -47,6 +47,7 @@ export var API = (function () {
         opts.body = JSON.stringify(body);
       }
     }
+    if (url === '/api/analytics/publications') opts.keepalive = true;
     return fetch(url, opts).catch(function (cause) {
       var err = new Error('Не удалось подключиться к серверу. Проверьте интернет и попробуйте ещё раз.');
       err.status = 0;
@@ -95,6 +96,15 @@ export var API = (function () {
     },
     me: function () {
       return request('GET', '/api/auth/me');
+    },
+    trackPublications: function (hits) {
+      return request('POST', '/api/analytics/publications', hits).catch(function () {});
+    },
+    announcementTarget: function (id) {
+      return request('GET', '/api/analytics/announcements/' + id);
+    },
+    engagement: function (filters) {
+      return request('GET', '/api/admin/engagement?' + new URLSearchParams(filters));
     },
     trackEvent: function (type, meta) {
       try {

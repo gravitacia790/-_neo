@@ -203,3 +203,29 @@
 .admin-application-actions button:focus-visible { outline: 3px solid #8f293a55; outline-offset: 2px; }
 .admin-application-actions button:disabled { opacity: .6; cursor: wait; }
 @media (max-width: 600px) { .admin-application-actions { flex-direction: column; } }
+
+.publication-target { outline: 2px solid var(--crimson); outline-offset: 3px; scroll-margin-top: 16px; }
+.engagement { overflow-wrap: anywhere; }
+.engagement p, .engagement small { font-size: .8rem; color: var(--text-secondary); line-height: 1.5; margin: 9px 0; }
+.engagement h4 { color: var(--charcoal); margin: 8px 0 14px; font-size: 1.04rem; }
+.engagement .eng-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px,100%),1fr)); gap: 12px; align-items: end; }
+.eng-filters label { min-width: 0; font-size: .78rem; font-weight: 600; }
+.eng-filters select,.eng-filters input { width: 100%; min-width: 0; padding: 9px; margin-top: 4px; border: 1px solid var(--border-faint); border-radius: 9px; background: white; color: var(--charcoal); }
+.eng-filters .save-btn { margin: 0; }
+.eng-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(138px,100%),1fr)); gap: 8px; margin: 10px 0; }
+.eng-metrics button { display: flex; flex-direction: column; text-align: left; justify-content: space-between; gap: 3px; background: var(--cream); color: var(--charcoal); border: 1px solid var(--border-faint); border-radius: 13px; padding: 12px; font: inherit; font-size: .8rem; }
+.eng-metrics button:not(:disabled) { cursor: pointer; }
+.eng-metrics button:not(:disabled):hover { border-color: var(--crimson); }
+.eng-metrics button:disabled { opacity: .75; }
+.eng-metrics b { font-size: 1.6rem; color: var(--crimson); margin-top: auto; }
+.eng-tabs button { background: white; font-weight: 700; }
+.eng-metrics small { margin: 0; font-size: .72rem; }
+.eng-item { margin-bottom: 14px; }
+.eng-people { background: white; padding: 12px; border-radius: 12px; margin: 10px 0; }
+.eng-scroll { overflow-x: auto; max-height: 50vh; }
+.eng-scroll table { min-width: 400px; }
+.expert-card summary { color: var(--crimson); cursor: pointer; margin-bottom: 8px; }
+.expert-card:has(details[open]) > p { display: none; }
+.expert-card a.save-btn { display: inline-block; }
+
+.eng-note { font-size: .78rem; line-height: 1.5; color: var(--text-secondary); margin: 0 0 18px; }

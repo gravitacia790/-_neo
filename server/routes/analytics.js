@@ -26,4 +26,18 @@ router.post(
   })
 );
 
+const { track, announcementTarget } = require('../services/publications');
+
+router.post('/publications', authRequired, safe('analytics')(async (req, res) => {
+  if (!await track(req.user, req.body)) return res.status(400).json({ error: 'Некорректное действие' });
+  res.json({ ok: true });
+}));
+
+router.get('/announcements/:id', authRequired, safe('analytics')(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const target = /^[1-9]\d{0,14}$/.test(req.params.id) && await announcementTarget(req.params.id, req.user.id);
+  if (!target) return res.status(404).json({ error: 'Публикация недоступна' });
+  res.json(target);
+}));
+
 module.exports = router;
