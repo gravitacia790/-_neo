@@ -44,6 +44,7 @@ const controls = [
   { id: 'logoutBtn', apiMethod: 'logout', kind: 'no_db_handler' },
   { id: 'notifMarkAllRead', apiMethod: 'markAllNotificationsRead', kind: 'db' },
   { id: 'notifDeleteRead', apiMethod: 'deleteReadNotifications', kind: 'db' },
+  { id: 'refreshPageBtn', apiMethod: null, kind: 'local' },
   { id: 'moreNavBtn', apiMethod: null, kind: 'local' },
   { id: 'mobileMoreBtn', apiMethod: null, kind: 'local' },
   { id: 'moreSheetClose', apiMethod: null, kind: 'local' },

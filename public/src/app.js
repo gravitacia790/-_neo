@@ -13,6 +13,7 @@ import { isAdmin } from './utils.js';
 import { initStaticViewBindings, renderStaticViews } from './views.js';
 import { WS } from './ws.js';
 import { scrollDirectorsToTop, syncDirectorsScrollButton } from './directors-scroll.js';
+import { finishPageRefresh, initPullToRefresh, readPendingPageRefresh, restoreRefreshFilters, takePendingPageRefresh } from './pull-refresh.js';
 export var APP_RUNTIME = {
   tabsInitialized: false,
   introMinDuration: 5000,
@@ -89,12 +90,14 @@ export function showMainApp(options) {
   }
   clearIntroTimer();
   var tabsWereInitialized = APP_RUNTIME.tabsInitialized;
+  var refreshState = takePendingPageRefresh((API.getUser() || {}).id);
   setAppState('app');
   syncShellScrollState();
   SHELLDOM.syncAdminVisibility(isAdmin());
   resetDirectorsEntryState();
+  restoreRefreshFilters(refreshState);
   if (!APP_RUNTIME.tabsInitialized) {
-    initTabs();
+    initTabs({ initialTab: refreshState && refreshState.tabId });
     APP_RUNTIME.tabsInitialized = true;
   }
   ensureActiveTabFallback();
@@ -104,6 +107,7 @@ export function showMainApp(options) {
   loadUserDataIntoForms().catch(function () {
     // Keep navigation usable even if profile data temporarily fails to load.
   }).then(function () {
+    finishPageRefresh();
     WS.connect();
     NOTIF.init();
     initPushClient();
@@ -297,6 +301,7 @@ export function loadCommunityStats() {
 }
 
 export function showSplash() {
+  finishPageRefresh();
   clearIntroTimer();
   WS.disconnect();
   if (typeof NOTIF !== 'undefined' && NOTIF && typeof NOTIF.closeDropdown === 'function') {
@@ -311,9 +316,11 @@ export function showSplash() {
 }
 
 export function initApp() {
+  if (readPendingPageRefresh()) APP_RUNTIME.introMinDuration = 0;
   showIntro();
   renderStaticViews();
   initStaticViewBindings();
+  initPullToRefresh();
   window.addEventListener('hashchange', openNotificationDestination);
 
   document.getElementById('loginBtn').onclick = showLoginModal;

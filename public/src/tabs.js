@@ -13,7 +13,8 @@ export function switchAppTab(tabId, options) {
   if (typeof switchTabRef === 'function') return switchTabRef(tabId, options);
 }
 
-export function initTabs() {
+export function initTabs(options) {
+  options = options || {};
   var scrollMemory = {};
   var tabRegistry = [
     { id: 'profile', navGroup: 'more', render: updateProfileRatingDisplay },
@@ -355,7 +356,8 @@ export function initTabs() {
   });
 
   bindMobileSwipeBack();
-  switchTab('directors', { trackHistory: false });
+  var initialTab = tabMap[options.initialTab];
+  switchTab(initialTab && (!initialTab.adminOnly || isAdmin()) ? initialTab.id : 'directors', { trackHistory: false });
 }
 
 export function initPWA() {
