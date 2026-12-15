@@ -4,6 +4,7 @@ export function getMaterialTypeLabel(value) {
   if (value === 'presentation') return 'Презентация';
   if (value === 'recording') return 'Запись';
   if (value === 'document') return 'Документ';
+  if (value === 'registration') return 'Событие';
   return 'Ссылка';
 }
 

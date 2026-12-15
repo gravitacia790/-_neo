@@ -27,13 +27,6 @@ export function getEventStatusLabel(value) {
   return 'Опубликовано';
 }
 
-export function getMaterialTypeIcon(value) {
-  if (value === 'presentation') return 'Презентация';
-  if (value === 'recording') return 'Запись';
-  if (value === 'document') return 'Документ';
-  return 'Ссылка';
-}
-
 export function getMaterialCategoryLabel(value) {
   if (value === 'gl') return 'Гравитация лидерства';
   if (value === 'internship') return 'Стажировка';

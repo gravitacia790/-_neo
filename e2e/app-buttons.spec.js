@@ -140,11 +140,6 @@ test.describe('UI buttons DB flows', () => {
   test('extras and calendar buttons execute full click path', async ({ page, context }) => {
     await registerOrLogin(page);
 
-    await openTopTab(page, 'gl');
-    await expect(page.locator('#gl [data-action="reg"]').first()).toBeVisible();
-    await page.locator('#gl [data-action="reg"]').first().click();
-    await submitRegistration(page);
-
     await openMoreTab(page, 'internship');
     await expect(page.locator('#internship [data-action="reg"]').first()).toBeVisible();
     await page.locator('#internship [data-action="reg"]').first().click();
@@ -163,6 +158,38 @@ test.describe('UI buttons DB flows', () => {
     }
 
     await context.clearCookies();
+  });
+
+  test('a registration material opens the external form without an internal sign-up', async ({ page, context }) => {
+    const url = 'https://example.test/register?seminar=1&lang=ru';
+    await context.route('https://example.test/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<h1>Registration</h1>' })
+    );
+    await page.goto('/');
+    await page.click('#loginBtn');
+    await page.fill('#loginEmail', ADMIN_EMAIL);
+    await page.fill('#loginPassword', ADMIN_PASSWORD);
+    await page.click('#doLoginBtn');
+    await openMoreTab(page, 'admin');
+    await page.click('[data-admin-section="materials"]');
+    await page.fill('#materialTitle', 'Онлайн-семинар');
+    await page.fill('#materialUrl', url);
+    await page.selectOption('#materialType', 'registration');
+    await page.click('#saveMaterialBtn');
+    await expect(page.locator('#admin [data-admin-panel="overview"].active')).toBeVisible();
+    await openTopTab(page, 'gl');
+    const link = page.locator('#gl .material-card').getByRole('link', { name: 'Зарегистрироваться' });
+    await expect(link).toHaveAttribute('href', url);
+    await expect(page.locator('#gl .section-label')).toHaveText('События');
+    await expect(page.locator('#gl [data-action="reg"]')).toHaveCount(0);
+    await expect(page.locator('#gl .external-event')).toHaveCount(1);
+    await page.setViewportSize({ width: 360, height: 800 });
+    await link.scrollIntoViewIfNeeded();
+    await expect(link).toBeInViewport({ ratio: 1 });
+    const [form] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+    await expect(form).toHaveURL(url);
+    await expect(form.getByRole('heading')).toHaveText('Registration');
+    await expect(page.locator('#registrationForm')).toBeHidden();
   });
 
   test('admin tab loads DB-backed admin panel after switching accounts', async ({ page }) => {

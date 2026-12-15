@@ -17,10 +17,10 @@ const materialSchema = z.object({
   description: z.string().max(2000).optional().default(''),
   url: z.string().url().max(2000),
   category: z.enum(['gl', 'internship', 'calendar', 'general']).optional().default('gl'),
-  materialType: z.enum(['presentation', 'recording', 'document', 'link']).optional().default('link'),
+  materialType: z.enum(['presentation', 'recording', 'document', 'link', 'registration']).optional().default('link'),
   eventId: z.string().max(120).optional().default(''),
   published: z.boolean().optional().default(true),
-});
+}).refine((item) => item.materialType !== 'registration' || /^https:\/\//i.test(item.url));
 
 const announcementSchema = z.object({
   title: z.string().min(1).max(200),
@@ -317,6 +317,7 @@ router.get(
 
 const EXTRA_TITLES = {
   gl: {
+    // Keep the names of retired events for historical registration reports.
     gl1: { title: 'Школа молодого директора', date: 'Май 2026' },
     gl2: { title: 'Лидерские компетенции', date: 'Постоянно' },
     gl3: { title: 'Кейс-чемпионат «Управляю школой»', date: 'До 20 апреля' },

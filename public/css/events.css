@@ -157,7 +157,46 @@
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 
-.material-card:hover {
+.material-card[hidden] {
+  display: none;
+}
+
+.external-event h4 {
+  font-size: 1.05rem;
+  line-height: 1.4;
+  margin-bottom: 10px;
+}
+
+.external-event span {
+  white-space: pre-line;
+}
+
+.material-card .material-registration {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 16px;
+  padding: 12px 20px;
+  text-decoration: none;
+}
+
+.material-registration:focus-visible {
+  outline: 3px solid var(--crimson);
+  outline-offset: 3px;
+}
+
+@media (max-width: 540px) {
+  .material-card .material-registration {
+    width: 100%;
+    padding-inline: 8px;
+  }
+}
+
+a.material-card:hover {
   transform: translateY(-2px);
   box-shadow: var(--shadow-sm);
 }

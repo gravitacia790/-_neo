@@ -88,10 +88,23 @@ import { html as h } from './html.js';
       });
   }
 
-  function buildMaterialsHtml(materials) {
-    if (!materials || !materials.length) return '';
+  function buildMaterialsHtml(items) {
+    if (!items || !items.length) return '';
+    var events = items.filter(function (item) { return item.materialType === 'registration'; });
+    var materials = items.filter(function (item) { return item.materialType !== 'registration'; });
+    var eventSection = events.length ? h`<section class="materials-section">
+      <h3 class="section-label">События</h3>
+      ${events.map(function (event) {
+        return h`<article class="material-card external-event">
+          <h4>${event.title}</h4>
+          ${event.description ? h`<span>${event.description}</span>` : ''}
+          <a class="save-btn material-registration" href="${event.url}" target="_blank" rel="noopener noreferrer">Зарегистрироваться<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M6 6h12v12"/></svg></a>
+        </article>`;
+      })}
+    </section>` : '';
+    if (!materials.length) return eventSection;
     var types = Array.from(new Set(materials.map(function (m) { return m.materialType || 'link'; })));
-    return h`<div class="materials-section"><div class="section-label">Материалы семинаров</div><div class="material-filter-row"><button class="material-filter-btn active" data-material-filter="">Все</button>${types.map(function (type) {
+    return h`${eventSection}<div class="materials-section"><div class="section-label">Материалы семинаров</div><div class="material-filter-row"><button class="material-filter-btn active" data-material-filter="">Все</button>${types.map(function (type) {
       return h`<button class="material-filter-btn" data-material-filter="${type}">${getMaterialTypeLabel(type)}</button>`;
     })}</div>${materials.map(function (m) {
       return h`<a class="material-card" data-material-type="${m.materialType || 'link'}" href="${m.url}" target="_blank" rel="noopener"><small class="material-type-badge">${getMaterialTypeLabel(

@@ -1286,8 +1286,18 @@ describe('AI assistant', () => {
 });
 
 describe('Extras', () => {
+  it('retires all three GL events and closes their internal registration', async () => {
+    const list = await apiGet('/api/extras/gl').set('Authorization', `Bearer ${token}`);
+    expect(list.status).toBe(200);
+    expect(list.body.items).toEqual([]);
+    for (const id of ['gl1', 'gl2', 'gl3']) {
+      const result = await apiPost('/api/extras/gl/' + id + '/register').set('Authorization', `Bearer ${token}`).send({});
+      expect(result.status).toBe(404);
+    }
+  });
+
   it('POST/DELETE /api/extras/:category/:eventId/register — регистрирует и отменяет участника', async () => {
-    const reg = await apiPost('/api/extras/gl/gl1/register').set('Authorization', `Bearer ${token}`).send({
+    const reg = await apiPost('/api/extras/internship/int1/register').set('Authorization', `Bearer ${token}`).send({
       employeeName: 'Extra Employee',
       position: 'Директор',
       schoolName: 'Extra School',
@@ -1297,13 +1307,13 @@ describe('Extras', () => {
     expect(reg.status).toBe(200);
     expect(reg.body.ok).toBe(true);
 
-    const list = await apiGet('/api/extras/gl').set('Authorization', `Bearer ${token}`);
+    const list = await apiGet('/api/extras/internship').set('Authorization', `Bearer ${token}`);
     expect(list.status).toBe(200);
-    const item = list.body.items.find((e) => e.id === 'gl1');
+    const item = list.body.items.find((e) => e.id === 'int1');
     const registration = item.registrations.find((r) => r.employeeName === 'Extra Employee');
     expect(registration.id).toBeTruthy();
 
-    const cancel = await apiDelete('/api/extras/gl/gl1/registrations/' + registration.id).set('Authorization', `Bearer ${token}`);
+    const cancel = await apiDelete('/api/extras/internship/int1/registrations/' + registration.id).set('Authorization', `Bearer ${token}`);
     expect(cancel.status).toBe(200);
     expect(cancel.body.ok).toBe(true);
   });
